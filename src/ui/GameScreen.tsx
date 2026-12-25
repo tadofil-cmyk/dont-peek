@@ -1,0 +1,1522 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { chooseBotAction } from '../ai/bot';
+import { sound } from '../audio/sound';
+import {
+  getCraftableItems,
+  isCraftableCard,
+  isNumber,
+  ITEM_ACTIVE,
+  ITEM_DESC,
+  ITEM_NAME,
+  ITEM_RECIPE,
+  SPECIAL_NAME,
+  SPECIAL_POINTS,
+  sumPoints,
+  validRecipes,
+  WINDOW_NAME,
+} from '../engine/cards';
+import { applyAction, canPerformAction } from '../engine/engine';
+import { makeRng, randomSeed } from '../engine/rng';
+import type { Action, Card, GameState, ItemType, WindowCard } from '../engine/types';
+import { getPlayerView, type PlayerView, type PublicPlayerView } from '../engine/view';
+import type { LobbySnapshot, MultiplayerRole } from '../multiplayer/types';
+import {
+  ASSETS,
+  BarricadeArt,
+  CandleIcon,
+  CardBackArt,
+  DoorIcon,
+  EmptyStreetArt,
+  ITEM_IMG,
+  MonsterArt,
+  MonsterThumb,
+  PortraitIcon,
+} from './art';
+import { CardView } from './CardView';
+import { ItemBadge } from './ItemBadge';
+import { AxeChoiceModal, GameOverModal, KeyChoiceModal, NotebookModal } from './Modals';
+import { PeekOverlay } from './PeekOverlay';
+import { BOT_DELAY_MS, type UserSettings } from './settings';
+
+export interface MultiplayerGameBridge {
+  roomCode: string;
+  role: MultiplayerRole;
+  clientId: string;
+  lobby: LobbySnapshot;
+  hostDisconnected: boolean;
+  actionError: { id: number; message: string } | null;
+  onAction: (action: Action) => void;
+  onRoundReady: (round: number, forceHostStart?: boolean) => void;
+  onAiTakeover?: () => void;
+  onReturnToLobby?: () => void;
+}
+
+interface GameScreenProps {
+  initialState?: GameState;
+  remoteView?: PlayerView;
+  multiplayer?: MultiplayerGameBridge;
+  settings: UserSettings;
+  onToggleMute: () => void;
+  onPlayAgain: () => void;
+  onMenu: () => void;
+  onOpenRules: () => void;
+  onOpenSettings: () => void;
+}
+
+type PendingMode =
+  | { kind: 'none' }
+  | { kind: 'craft'; selectedIds: string[] }
+  | { kind: 'targetSteal'; cardId: string }
+  | { kind: 'targetSpy'; cardId: string }
+  | { kind: 'targetBoot'; itemId: string }
+  | { kind: 'confirmRotation'; cardId: string }
+  | { kind: 'keyChoice'; itemId: string }
+  | { kind: 'axeChoice'; itemId: string }
+  | { kind: 'targetAxeBarricade'; itemId: string };
+
+interface Callout {
+  id: number;
+  text: string;
+  tone: 'info' | 'danger' | 'good';
+}
+
+interface BlindPeekState {
+  phase: 'raising' | 'open' | 'closing';
+  card: WindowCard;
+}
+
+const ITEM_ACCENT: Record<ItemType, string> = {
+  flashlight: 'blue',
+  key: 'amber',
+  boot: 'red',
+  axe: 'green',
+  barricade: 'yellow',
+};
+
+export const GameScreen: React.FC<GameScreenProps> = ({
+  initialState,
+  remoteView,
+  multiplayer,
+  settings,
+  onToggleMute,
+  onPlayAgain,
+  onMenu,
+  onOpenRules,
+  onOpenSettings,
+}) => {
+  const [game, setGame] = useState<GameState | null>(initialState ?? null);
+  const [mode, setMode] = useState<PendingMode>({ kind: 'none' });
+  const [showNotebook, setShowNotebook] = useState(false);
+  const [peekAckRound, setPeekAckRound] = useState<number>(0);
+  const [spyPopup, setSpyPopup] = useState<{ targetName: string; cards: Card[] } | null>(null);
+  const [callout, setCallout] = useState<Callout | null>(null);
+  const [errorToast, setErrorToast] = useState<string | null>(null);
+  const [blindPeek, setBlindPeek] = useState<BlindPeekState | null>(null);
+  const [blindTwitch, setBlindTwitch] = useState(false);
+
+  const aiRandRef = useRef<() => number>(makeRng(randomSeed()));
+  const initialEvents = remoteView?.events ?? initialState?.events ?? [];
+  const lastEventSeqRef = useRef<number>(initialEvents[initialEvents.length - 1]?.seq ?? 0);
+  const logEndRef = useRef<HTMLDivElement | null>(null);
+  const blindTimersRef = useRef<number[]>([]);
+
+  const clearBlindTimers = useCallback(() => {
+    for (const id of blindTimersRef.current) window.clearTimeout(id);
+    blindTimersRef.current = [];
+  }, []);
+
+  const closeBlind = useCallback(
+    (card: WindowCard) => {
+      clearBlindTimers();
+      sound.playBlindPullDown();
+      setBlindPeek({ phase: 'closing', card });
+      const tDone = window.setTimeout(() => {
+        setBlindPeek(null);
+      }, 700);
+      blindTimersRef.current.push(tDone);
+    },
+    [clearBlindTimers],
+  );
+
+  const startBlindReveal = useCallback(
+    (card: WindowCard) => {
+      clearBlindTimers();
+      sound.playBlindPullUp();
+      setBlindPeek({ phase: 'raising', card });
+
+      const tOpen = window.setTimeout(() => {
+        setBlindPeek({ phase: 'open', card });
+        if (card === 'monster') {
+          sound.playSneakMonster();
+        } else {
+          sound.playEmptyRelief();
+        }
+      }, 740);
+
+      const tClose = window.setTimeout(() => {
+        closeBlind(card);
+      }, 3400);
+
+      blindTimersRef.current.push(tOpen, tClose);
+    },
+    [clearBlindTimers, closeBlind],
+  );
+
+  useEffect(() => () => clearBlindTimers(), [clearBlindTimers]);
+
+  const view: PlayerView = useMemo(() => {
+    if (remoteView) return remoteView;
+    return getPlayerView(game!, 0);
+  }, [remoteView, game]);
+
+  const myId = view.viewerId;
+  const me = view.me;
+  const opponents = view.players.filter((p) => p.id !== myId);
+  const isMyTurn =
+    view.current === myId &&
+    me.alive &&
+    (view.phase === 'draw' || view.phase === 'main' || view.phase === 'overflow');
+  const isDrawing = isMyTurn && view.phase === 'draw';
+  const myHand = me.hand ?? [];
+  const myScore = sumPoints(me.table) + sumPoints(myHand);
+
+  // Keď sa skončí náš ťah alebo zmení fáza, vyresetujeme lokálny rozpracovaný výber
+  useEffect(() => {
+    if (!isMyTurn || view.phase !== 'main') {
+      setMode({ kind: 'none' });
+    }
+  }, [isMyTurn, view.phase]);
+
+  // Chyby vrátené autoritatívnym Hostom v online multiplayeri
+  useEffect(() => {
+    if (!multiplayer?.actionError) return;
+    setErrorToast(multiplayer.actionError.message);
+    const t = window.setTimeout(() => setErrorToast(null), 2800);
+    return () => window.clearTimeout(t);
+  }, [multiplayer?.actionError]);
+
+  const showPeekOverlay =
+    view.roundResult !== null &&
+    (view.phase === 'roundEnd' || (view.phase === 'gameOver' && peekAckRound < view.roundResult.round));
+
+  const showGameOver = view.phase === 'gameOver' && !showPeekOverlay;
+
+  // Zvuk tlkotu srdca pri Sanity <= 2
+  useEffect(() => {
+    const lowSanity = me.alive && me.sanity <= 2 && view.phase !== 'gameOver';
+    sound.setHeartbeat(lowSanity);
+    return () => sound.setHeartbeat(false);
+  }, [me.alive, me.sanity, view.phase]);
+
+  // Reakcie na udalosti (zvuky + komiksové bubliny + spy popup)
+  useEffect(() => {
+    const fresh = view.events.filter((e) => e.seq > lastEventSeqRef.current);
+    if (fresh.length === 0) return;
+    lastEventSeqRef.current = fresh[fresh.length - 1].seq;
+
+    for (const ev of fresh) {
+      switch (ev.type) {
+        case 'draw':
+        case 'layDown':
+        case 'overflow':
+          sound.playCard();
+          break;
+        case 'sneakPeek':
+          if (ev.player !== myId) {
+            sound.playWhisper();
+            setBlindTwitch(true);
+            window.setTimeout(() => setBlindTwitch(false), 680);
+            triggerCallout('ŠUCH... (Sneak Peek)', 'info');
+          }
+          break;
+        case 'sneakPeekResult':
+          if (ev.player === myId) {
+            startBlindReveal(ev.card);
+          }
+          break;
+        case 'roundStart':
+          clearBlindTimers();
+          setBlindPeek(null);
+          break;
+        case 'rotation':
+          sound.playWhisper();
+          triggerCallout('ROTATION!', 'info');
+          break;
+        case 'steal':
+          sound.playCard();
+          triggerCallout('UKRADNUTÉ!', 'info');
+          break;
+        case 'spy':
+          sound.playWhisper();
+          break;
+        case 'spyResult':
+          if (ev.player === myId) {
+            setSpyPopup({
+              targetName: view.players[ev.target]?.name ?? 'Súper',
+              cards: ev.cards,
+            });
+          }
+          break;
+        case 'craft':
+          sound.playCraft();
+          triggerCallout(`VYROBENÉ: ${ITEM_NAME[ev.item].toUpperCase()}!`, 'good');
+          break;
+        case 'key':
+          sound.playLock();
+          triggerCallout('CVAK!', 'info');
+          break;
+        case 'kickFail':
+          sound.playKick(true);
+          triggerCallout('ZAMKNUTÉ!', 'danger');
+          break;
+        case 'axe':
+          sound.playAxe();
+          triggerCallout(`SEKERA! SANITY → ${ev.level}`, 'danger');
+          break;
+        case 'axeBreakBarricade': {
+          sound.playAxe();
+          const victimName = view.players[ev.target]?.name ?? 'Súper';
+          triggerCallout(`BARIKÁDA ROZBITÁ! (${victimName})`, 'danger');
+          break;
+        }
+      }
+    }
+  }, [view.events, view.players, myId, startBlindReveal, clearBlindTimers]);
+
+  // Automatický scroll logu
+  useEffect(() => {
+    logEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }, [view.log.length]);
+
+  // Ťahy AI botov (len pre lokálny Singleplayer; v multiplayeri ich riadi autoritatívny Host)
+  useEffect(() => {
+    if (multiplayer || !game) return;
+    if (showPeekOverlay || view.phase === 'gameOver') return;
+    if (view.phase === 'roundEnd') return;
+    const activePlayer = game.players[game.current];
+    if (!activePlayer || activePlayer.isHuman) return;
+
+    const [minD, maxD] = BOT_DELAY_MS[settings.botSpeed];
+    const delay = me.alive ? minD + Math.random() * (maxD - minD) : 260;
+
+    const timer = window.setTimeout(() => {
+      setGame((prev) => {
+        if (!prev) return prev;
+        if (prev.phase !== 'draw' && prev.phase !== 'main' && prev.phase !== 'overflow') return prev;
+        if (prev.players[prev.current]?.isHuman) return prev;
+        const botView = getPlayerView(prev, prev.current);
+        const action = chooseBotAction(botView, aiRandRef.current);
+        return applyAction(prev, action);
+      });
+    }, delay);
+
+    return () => window.clearTimeout(timer);
+  }, [game, multiplayer, showPeekOverlay, settings.botSpeed, me.alive, view.phase]);
+
+  function triggerCallout(text: string, tone: Callout['tone']) {
+    const id = Date.now() + Math.random();
+    setCallout({ id, text, tone });
+    window.setTimeout(() => {
+      setCallout((cur) => (cur && cur.id === id ? null : cur));
+    }, 1500);
+  }
+
+  function dispatch(action: Action) {
+    sound.unlock();
+    if (multiplayer) {
+      setMode({ kind: 'none' });
+      multiplayer.onAction(action);
+      return;
+    }
+    if (!game) return;
+    const err = canPerformAction(game, action);
+    if (err) {
+      setErrorToast(err);
+      window.setTimeout(() => setErrorToast(null), 2600);
+      return;
+    }
+    setMode({ kind: 'none' });
+    setGame((prev) => (prev ? applyAction(prev, action) : prev));
+  }
+
+  function toggleCraftCard(card: Card) {
+    if (mode.kind !== 'craft') return;
+    if (!isCraftableCard(card)) {
+      setErrorToast('Špeciálne karty (Rotation, Steal Blind, Spy) sa nedajú použiť v žiadnom recepte.');
+      window.setTimeout(() => setErrorToast(null), 2400);
+      return;
+    }
+    const exists = mode.selectedIds.includes(card.id);
+    if (exists) {
+      setMode({ kind: 'craft', selectedIds: mode.selectedIds.filter((id) => id !== card.id) });
+    } else if (mode.selectedIds.length < 4) {
+      setMode({ kind: 'craft', selectedIds: [...mode.selectedIds, card.id] });
+    }
+  }
+
+  function handleHandCardClick(card: Card) {
+    if (!isMyTurn) return;
+
+    if (view.phase === 'draw') {
+      setErrorToast('Najprv si dober 1 kartu z otvorenej ponuky alebo naslepo z balíčka.');
+      window.setTimeout(() => setErrorToast(null), 2200);
+      return;
+    }
+
+    if (view.phase === 'overflow') {
+      dispatch({ type: 'LAY_DOWN', cardId: card.id });
+      return;
+    }
+
+    if (mode.kind === 'craft') {
+      toggleCraftCard(card);
+      return;
+    }
+
+    if (view.turnState.cardActions >= view.config.cardActionsPerTurn) {
+      setErrorToast('Už si minul obe kartové akcie v tomto ťahu.');
+      window.setTimeout(() => setErrorToast(null), 2200);
+      return;
+    }
+
+    if (card.kind === 'number' || card.kind === 'universal') {
+      dispatch({ type: 'LAY_DOWN', cardId: card.id });
+      return;
+    }
+
+    if (card.kind === 'rotation') {
+      sound.playClick();
+      setMode({ kind: 'confirmRotation', cardId: card.id });
+      return;
+    }
+
+    if (card.kind === 'steal') {
+      sound.playClick();
+      setMode({ kind: 'targetSteal', cardId: card.id });
+      return;
+    }
+
+    if (card.kind === 'spy') {
+      sound.playClick();
+      setMode({ kind: 'targetSpy', cardId: card.id });
+    }
+  }
+
+  function handleOpponentClick(opp: PublicPlayerView) {
+    if (!isMyTurn || !opp.alive) return;
+    if (mode.kind === 'targetSteal') {
+      if (opp.handCount === 0) return;
+      dispatch({ type: 'PLAY_STEAL', cardId: mode.cardId, target: opp.id });
+    } else if (mode.kind === 'targetSpy') {
+      dispatch({ type: 'PLAY_SPY', cardId: mode.cardId, target: opp.id });
+    } else if (mode.kind === 'targetBoot') {
+      sound.playKick(false);
+      dispatch({ type: 'USE_BOOT', itemId: mode.itemId, target: opp.id });
+    } else if (mode.kind === 'targetAxeBarricade') {
+      if (!opp.items.some((i) => i.type === 'barricade')) return;
+      dispatch({
+        type: 'USE_AXE',
+        itemId: mode.itemId,
+        mode: 'breakBarricade',
+        target: opp.id,
+      });
+    }
+  }
+
+  function handleItemClick(itemId: string, type: ItemType) {
+    if (!isMyTurn || view.phase !== 'main' || !ITEM_ACTIVE[type]) return;
+    if (type === 'key') {
+      sound.playClick();
+      setMode({ kind: 'keyChoice', itemId });
+    } else if (type === 'boot') {
+      sound.playClick();
+      setMode({ kind: 'targetBoot', itemId });
+    } else if (type === 'axe') {
+      sound.playClick();
+      setMode({ kind: 'axeChoice', itemId });
+    }
+  }
+
+  // Výpočet platných receptov v režime výroby (výhradne z tajnej ruky a dostupných predmetov na ploche)
+  const craftSelectedCards = useMemo(() => {
+    if (mode.kind !== 'craft') return [];
+    return myHand.filter((c) => mode.selectedIds.includes(c.id));
+  }, [mode, myHand]);
+  const allMatchingRecipes = useMemo(
+    () => validRecipes(craftSelectedCards, view.config.maxUniversalsPerCombo),
+    [craftSelectedCards, view.config.maxUniversalsPerCombo],
+  );
+  const craftRecipes = useMemo(
+    () => allMatchingRecipes.filter((rec) => view.availableItems.includes(rec)),
+    [allMatchingRecipes, view.availableItems],
+  );
+  const takenMatchingRecipes = useMemo(
+    () => allMatchingRecipes.filter((rec) => !view.availableItems.includes(rec)),
+    [allMatchingRecipes, view.availableItems],
+  );
+  const craftableItems = useMemo(
+    () => getCraftableItems(myHand, view.config.maxUniversalsPerCombo, view.availableItems),
+    [myHand, view.config.maxUniversalsPerCombo, view.availableItems],
+  );
+  const canCraftNow =
+    isMyTurn && view.phase === 'main' && !view.turnState.crafted && craftableItems.size > 0;
+
+  const canSneakPeek =
+    isMyTurn &&
+    view.phase === 'main' &&
+    !view.turnState.sneakPeeked &&
+    me.sanity >= view.config.sneakPeekMinSanity;
+
+  const isSelectingTarget =
+    mode.kind === 'targetSteal' ||
+    mode.kind === 'targetSpy' ||
+    mode.kind === 'targetBoot' ||
+    mode.kind === 'targetAxeBarricade';
+
+  const axeLevel = Math.max(me.sanity, view.config.axeFloor);
+  const axeAffectedCount = opponents.filter((o) => o.alive && o.sanity > axeLevel).length;
+  const barricadeHolders = opponents.filter(
+    (o) => o.alive && o.items.some((i) => i.type === 'barricade'),
+  );
+
+  const currentActorName = view.players[view.current]?.name ?? '';
+  const activePlayerOffline =
+    Boolean(multiplayer) &&
+    (view.phase === 'draw' || view.phase === 'main' || view.phase === 'overflow') &&
+    multiplayer!.lobby.players.some(
+      (lp) => lp.playerId === view.current && !lp.online,
+    );
+
+  const mpOnlineHumans = multiplayer
+    ? multiplayer.lobby.players.filter((p) => p.online)
+    : [];
+  const mpReadyCount = multiplayer
+    ? mpOnlineHumans.filter((p) => multiplayer.lobby.readyClientIds.includes(p.clientId)).length
+    : 0;
+  const mpIAmReady = multiplayer
+    ? multiplayer.lobby.readyClientIds.includes(multiplayer.clientId)
+    : false;
+
+  const colorHint = useMemo(
+    () => Array.from(craftableItems).map((item) => ITEM_NAME[item]),
+    [craftableItems],
+  );
+
+  function handleWindowBlindClick() {
+    sound.unlock();
+    if (blindPeek?.phase === 'open') {
+      closeBlind(blindPeek.card);
+      return;
+    }
+    if (blindPeek) return;
+    if (canSneakPeek) {
+      dispatch({ type: 'SNEAK_PEEK' });
+      return;
+    }
+    if (isMyTurn && view.phase === 'draw') {
+      setErrorToast('Najprv si vyber 1 kartu z ponuky alebo potiahni naslepo z balíčka.');
+      window.setTimeout(() => setErrorToast(null), 2200);
+      return;
+    }
+    if (isMyTurn && view.phase === 'main') {
+      if (me.sanity < view.config.sneakPeekMinSanity) {
+        setErrorToast('Pri Sanity 1 sa nedá robiť Sneak Peek.');
+        window.setTimeout(() => setErrorToast(null), 2400);
+      } else if (view.turnState.sneakPeeked) {
+        setErrorToast('V tomto ťahu si už cez roletu nakukol.');
+        window.setTimeout(() => setErrorToast(null), 2400);
+      }
+    }
+  }
+
+  function handleBoardItemClick(type: ItemType) {
+    if (!isMyTurn || view.phase !== 'main' || view.turnState.crafted) return;
+    if (mode.kind === 'craft' && craftRecipes.includes(type)) {
+      dispatch({ type: 'CRAFT', cardIds: mode.selectedIds, item: type });
+      return;
+    }
+    sound.playClick();
+    if (mode.kind !== 'craft') {
+      setMode({ kind: 'craft', selectedIds: [] });
+    }
+  }
+
+  return (
+    <div className={`game-screen ${me.alive && me.sanity <= 2 ? 'low-sanity-active' : ''}`}>
+      <div className="rain-layer rain-subtle" />
+      {me.alive && me.sanity <= 2 && <div className="low-sanity-vignette" />}
+
+      {/* Horná lišta */}
+      <header className="top-bar">
+        <div className="top-bar-left">
+          <span className="brand-mini">DON'T PEEK</span>
+          {multiplayer && (
+            <span
+              className="online-pill"
+              title={`Online miestnosť ${multiplayer.roomCode} (${
+                multiplayer.role === 'host' ? 'Hostiteľ' : 'Klient'
+              })`}
+            >
+              🌐 {multiplayer.roomCode}
+              {multiplayer.role === 'host' ? ' • HOST' : ''}
+            </span>
+          )}
+          <span className="night-pill">NOC {view.round}</span>
+          <span className="turn-pill">
+            {view.phase === 'roundEnd'
+              ? 'Vyhodnotenie noci'
+              : view.phase === 'gameOver'
+                ? 'Koniec hry'
+                : isDrawing
+                  ? 'TVOJ ŤAH • DOBRATIE'
+                  : isMyTurn
+                    ? 'TVOJ ŤAH'
+                    : `Na ťahu: ${currentActorName}`}
+          </span>
+        </div>
+        <div className="top-bar-right">
+          <button
+            type="button"
+            className={`btn btn-sm ${settings.muted ? 'btn-danger' : 'btn-secondary'}`}
+            onClick={onToggleMute}
+            title={settings.muted ? 'Zapnúť hudbu a zvuky' : 'Stíšiť zvuk (Mute)'}
+          >
+            <span>{settings.muted ? '🔇' : '🔊'}</span>
+            <span className="btn-label"> {settings.muted ? 'Stíšené' : 'Zvuk'}</span>
+          </button>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() => {
+              sound.playClick();
+              setShowNotebook(true);
+            }}
+            title="Detektívny zápisník"
+          >
+            <span>📓</span>
+            <span className="btn-label"> Zápisník</span>
+          </button>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() => {
+              sound.playClick();
+              onOpenRules();
+            }}
+            title="Pravidlá hry"
+          >
+            <span>?</span>
+            <span className="btn-label"> Pravidlá</span>
+          </button>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() => {
+              sound.playClick();
+              onOpenSettings();
+            }}
+            title="Nastavenia"
+          >
+            <span>⚙</span>
+            <span className="btn-label"> Nastavenia</span>
+          </button>
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            onClick={() => {
+              sound.playClick();
+              onMenu();
+            }}
+          >
+            Menu
+          </button>
+        </div>
+      </header>
+
+      {/* Súperi */}
+      <section className="opponents-row">
+        {opponents.map((opp) => {
+          const isActive =
+            view.current === opp.id &&
+            opp.alive &&
+            (view.phase === 'draw' || view.phase === 'main' || view.phase === 'overflow');
+          const validTarget =
+            isSelectingTarget &&
+            opp.alive &&
+            (mode.kind !== 'targetSteal' || opp.handCount > 0) &&
+            (mode.kind !== 'targetAxeBarricade' || opp.items.some((i) => i.type === 'barricade'));
+          const peeked = view.activity.sneakPeekers.includes(opp.id);
+          const usedKey = view.activity.keyUsers.includes(opp.id);
+          const spied = view.knowledge.spied[opp.id];
+
+          return (
+            <div
+              key={opp.id}
+              className={`opponent-card comic-box ${isActive ? 'opp-active' : ''} ${
+                !opp.alive ? 'opp-dead' : ''
+              } ${validTarget ? 'opp-targetable' : ''}`}
+              onClick={() => validTarget && handleOpponentClick(opp)}
+            >
+              <div className="opp-head">
+                <PortraitIcon id={opp.portrait} alive={opp.alive} size={32} />
+                <div className="opp-title">
+                  <div className="opp-name">
+                    <span className="opp-name-text">{opp.name}</span>
+                    {!opp.alive && <span className="dead-tag">VYRADENÝ</span>}
+                    {multiplayer &&
+                      opp.isHuman &&
+                      multiplayer.lobby.players.some(
+                        (lp) => lp.playerId === opp.id && !lp.online,
+                      ) && <span className="offline-tag">OFFLINE</span>}
+                  </div>
+                  <div className="candles-row" title={`Sanity: ${opp.sanity} / 7`}>
+                    {Array.from({ length: view.config.maxSanity }).map((_, i) => (
+                      <CandleIcon key={i} lit={i < opp.sanity} size={11} />
+                    ))}
+                    <span className="sanity-num">{opp.sanity}</span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="opp-stats">
+                <span className="stat-chip" title="Počet tajných kariet v ruke">
+                  🃏 <strong>{opp.handCount}</strong>
+                </span>
+                <span className="stat-chip" title="Súčet vyložených kariet na stole">
+                  Stôl: <strong>{sumPoints(opp.table)} b.</strong>
+                </span>
+                {peeked && <span className="activity-tag">👁 Nakukol</span>}
+                {usedKey && <span className="activity-tag">🔑 Kľúč</span>}
+                {spied && spied.round === view.round && (
+                  <span className="activity-tag tag-spy" title="Máš snímku ruky v zápisníku">
+                    🔍 Špeh.
+                  </span>
+                )}
+              </div>
+
+              {(opp.table.length > 0 || opp.items.length > 0) && (
+                <div className="opp-footer">
+                  {opp.table.length > 0 && (
+                    <div className="opp-table-cards">
+                      {opp.table.map((c) => (
+                        <CardView key={c.id} card={c} compact disabled />
+                      ))}
+                    </div>
+                  )}
+
+                  {opp.items.length > 0 && (
+                    <div className="opp-items">
+                      {opp.items.map((it) => (
+                        <ItemBadge key={it.id} type={it.type} size="sm" />
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {validTarget && (
+                <div className="target-cta">
+                  {mode.kind === 'targetBoot'
+                    ? 'VYKOPNÚŤ VON'
+                    : mode.kind === 'targetSteal'
+                      ? 'UKRADNÚŤ KARTU'
+                      : mode.kind === 'targetAxeBarricade'
+                        ? '🪓 ROZBIŤ BARIKÁDU'
+                        : 'POZRIEŤ RUKU'}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </section>
+
+      {/* Stred stola: Balíček | Okno | Dvere & Log */}
+      <section className="center-stage">
+        {/* Ľavý stĺpec: Ťahací balíček + Otvorená ponuka 3 kariet (Market) + Odhadzovací */}
+        <div className={`deck-column comic-box ${isDrawing ? 'deck-column-draw-active' : ''}`}>
+          <div className="deck-top-row">
+            <button
+              type="button"
+              className={`deck-box deck-btn ${view.deckCount <= 5 ? 'deck-urgent' : ''} ${
+                isDrawing && view.deckCount > 0 ? 'deck-btn-ready' : ''
+              }`}
+              disabled={!isDrawing || view.deckCount === 0}
+              onClick={() => dispatch({ type: 'DRAW_DECK' })}
+              title={
+                isDrawing
+                  ? 'Zariskuj a potiahni 1 kartu naslepo z ťahacieho balíčka'
+                  : 'Ťahací balíček (pri 0 nastane na konci ťahu Peek)'
+              }
+            >
+              <div className="deck-stack">
+                <CardBackArt className="deck-card-svg" />
+                <span className="deck-count">{view.deckCount}</span>
+              </div>
+              <div className="deck-label">
+                <strong>Balíček</strong>
+                <span className={isDrawing && view.deckCount > 0 ? 'deck-cta-text' : 'muted'}>
+                  {isDrawing && view.deckCount > 0
+                    ? 'Potiahnuť naslepo'
+                    : view.deckCount === 0
+                      ? 'Posledný ťah!'
+                      : 'Pri 0 = Peek'}
+                </span>
+              </div>
+            </button>
+
+            <div className="discard-box">
+              <div className="discard-preview">
+                {view.discardTop ? (
+                  <CardView card={view.discardTop} compact disabled />
+                ) : (
+                  <div className="discard-empty">Prázdne</div>
+                )}
+              </div>
+              <div className="deck-label">
+                <strong>Odhadz.</strong>
+                <span className="muted">
+                  {view.discardCount === 1
+                    ? '1 karta'
+                    : view.discardCount >= 2 && view.discardCount <= 4
+                      ? `${view.discardCount} karty`
+                      : `${view.discardCount} kariet`}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div className={`market-section ${isDrawing ? 'market-ready' : ''}`}>
+            <div className="market-head">
+              <span className="market-title">OTVORENÁ PONUKA ({view.market.length})</span>
+              <span className={isDrawing ? 'market-cta' : 'muted'}>
+                {isDrawing ? 'Vyber 1 kartu' : 'Hneď sa doplní'}
+              </span>
+            </div>
+            <div className="market-cards">
+              {view.market.length === 0 ? (
+                <div className="zone-empty">Ponuka je prázdna</div>
+              ) : (
+                view.market.map((card) => (
+                  <CardView
+                    key={card.id}
+                    card={card}
+                    highlight={isDrawing}
+                    disabled={!isDrawing}
+                    badge={isDrawing ? 'VZIAŤ' : undefined}
+                    onClick={() => dispatch({ type: 'DRAW_MARKET', cardId: card.id })}
+                  />
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Stred: ČISTÉ OKNO S INTERAKTÍVNOU ROLETOU */}
+        <div className="window-stage comic-box">
+          <div
+            role="button"
+            tabIndex={canSneakPeek || blindPeek?.phase === 'open' ? 0 : -1}
+            aria-label={
+              blindPeek?.phase === 'open'
+                ? 'Zatiahnuť roletu späť nadol'
+                : canSneakPeek
+                  ? 'Potiahnuť roletu – Sneak Peek (−1 Sanity)'
+                  : 'Okno s roletou'
+            }
+            className={`window-frame ${canSneakPeek && !blindPeek ? 'window-frame-interactive' : ''} ${
+              blindPeek?.phase === 'open' && blindPeek.card === 'monster' && !settings.disableJumpscare
+                ? 'window-frame-shake'
+                : ''
+            }`}
+            onClick={handleWindowBlindClick}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                handleWindowBlindClick();
+              }
+            }}
+          >
+            {/* Pozadie za sklom – vykreslí sa iba počas reálneho Sneak Peeku */}
+            {blindPeek && (
+              <div
+                className={`window-outside ${
+                  blindPeek.card === 'monster' ? 'outside-monster' : 'outside-empty'
+                }`}
+              >
+                {blindPeek.card === 'monster' ? (
+                  <MonsterArt className="window-outside-svg" />
+                ) : (
+                  <EmptyStreetArt className="window-outside-svg" />
+                )}
+                {blindPeek.phase === 'open' && (
+                  <div
+                    className={`window-reveal-banner ${
+                      blindPeek.card === 'monster' ? 'reveal-danger' : 'reveal-safe'
+                    }`}
+                  >
+                    <span>{blindPeek.card === 'monster' ? 'PRÍŠERA!' : 'PRÁZDNA ULICA'}</span>
+                    <small>klikni pre zatiahnutie rolety</small>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Fyzická roleta, ktorá sa vytiahne nahor a potom zas spustí */}
+            <div
+              className={`window-blind ${
+                blindPeek && (blindPeek.phase === 'raising' || blindPeek.phase === 'open')
+                  ? 'blind-raised'
+                  : ''
+              } ${blindTwitch ? 'blind-twitch' : ''}`}
+            >
+              <img src={ASSETS.window} alt="Okno s roletou" className="window-img" />
+              <div className="rain-layer" />
+              <div className="blind-bottom-bar" />
+              <div className={`blind-cord-wrap ${canSneakPeek && !blindPeek ? 'cord-ready' : ''}`}>
+                <div className="blind-cord-line" />
+                <div className="blind-cord-ring" />
+                {canSneakPeek && !blindPeek && (
+                  <span className="blind-pull-hint">Potiahni roletu (−1)</span>
+                )}
+              </div>
+            </div>
+
+            {callout && !blindPeek && (
+              <div className={`comic-callout callout-${callout.tone}`}>{callout.text}</div>
+            )}
+          </div>
+
+          {/* Úzky drevený parapet pod oknom – nezakrýva grafiku okna */}
+          <div className="window-sill">
+            <span className="sill-info">
+              {blindPeek ? (
+                'Pozeráš sa spoza rolety von...'
+              ) : isDrawing ? (
+                '🃏 Vyber 1 kartu z ponuky alebo balíčka'
+              ) : canSneakPeek ? (
+                '👁 Klikni na roletu pre Sneak Peek (−1 Sanity)'
+              ) : (
+                <span className="sill-deck-hint">
+                  <MonsterThumb size={16} />
+                  <span>
+                    Okno: {view.config.windowMonsters} Príšery / {view.config.windowEmpty} Prázdno
+                  </span>
+                </span>
+              )}
+            </span>
+            {view.knowledge.window && (
+              <span
+                className={`sill-intel ${
+                  view.knowledge.window.card === 'monster' ? 'sill-monster' : 'sill-empty'
+                } ${view.knowledge.window.stale ? 'sill-stale' : ''}`}
+              >
+                {view.knowledge.window.card === 'monster' && <MonsterThumb size={17} />}
+                <span>
+                  {view.knowledge.window.stale
+                    ? `Zastarané: ${WINDOW_NAME[view.knowledge.window.card]}`
+                    : `👁 Videl si: ${WINDOW_NAME[view.knowledge.window.card]}`}
+                </span>
+              </span>
+            )}
+          </div>
+        </div>
+
+        {/* Pravý stĺpec: Dvere & Log */}
+        <div className="side-column comic-box">
+          <div className={`door-widget door-${view.knowledge.door}`}>
+            <DoorIcon state={view.knowledge.door} size={36} />
+            <div>
+              <div className="door-title">DVERE DO ULICE</div>
+              <div className="door-status">
+                {view.knowledge.door === 'unlocked'
+                  ? 'Odomknuté (Topánka funguje)'
+                  : view.knowledge.door === 'locked'
+                    ? 'Zamknuté (Topánka zlyhá)'
+                    : 'Neznámy stav (?)'}
+              </div>
+            </div>
+          </div>
+
+          <div className="event-log">
+            <div className="event-log-title">ZÁZNAM NOCI</div>
+            <div className="event-log-scroll">
+              {view.log.slice(-30).map((entry) => (
+                <div key={entry.id} className={`log-line log-${entry.kind}`}>
+                  {entry.text}
+                </div>
+              ))}
+              <div ref={logEndRef} />
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Spoločná ponuka predmetov priamo na hernej ploche */}
+      <section className="table-items-shelf comic-box">
+        <div className="shelf-head">
+          <span className="shelf-title">
+            VOĽNÉ PREDMETY NA PLOCHE ({view.availableItems.length}/5)
+          </span>
+          <span className="muted">
+            {mode.kind === 'craft'
+              ? 'Vyber 4 karty z ruky a klikni na vysvietený predmet pre zloženie'
+              : 'Keď si niekto predmet zloží (len z ruky), z plochy zmizne až do ďalšej noci'}
+          </span>
+        </div>
+
+        {view.availableItems.length === 0 ? (
+          <div className="shelf-empty">
+            Všetky predmety už túto noc zmizli z plochy. Objavia sa znova na ďalšej noci.
+          </div>
+        ) : (
+          <div className="shelf-cards">
+            {view.availableItems.map((itemType) => {
+              const img = ITEM_IMG[itemType];
+              const canCraftThisNow = mode.kind === 'craft' && craftRecipes.includes(itemType);
+              const playerHasCards =
+                isMyTurn &&
+                view.phase === 'main' &&
+                !view.turnState.crafted &&
+                craftableItems.has(itemType);
+              const clickable =
+                isMyTurn && view.phase === 'main' && !view.turnState.crafted;
+
+              return (
+                <button
+                  key={itemType}
+                  type="button"
+                  disabled={!clickable}
+                  className={`board-item-card board-item-${ITEM_ACCENT[itemType]} ${
+                    canCraftThisNow ? 'board-item-ready' : playerHasCards ? 'board-item-available' : ''
+                  }`}
+                  onClick={() => handleBoardItemClick(itemType)}
+                  title={`${ITEM_NAME[itemType]} (${ITEM_RECIPE[itemType]}) – ${ITEM_DESC[itemType]}`}
+                >
+                  <div className="board-item-art">
+                    {img ? (
+                      <img src={img} alt={ITEM_NAME[itemType]} />
+                    ) : (
+                      <BarricadeArt className="board-item-svg" />
+                    )}
+                    <span className="board-item-kind">
+                      {ITEM_ACTIVE[itemType] ? 'AKTÍVNY' : 'PASÍVNY'}
+                    </span>
+                  </div>
+                  <div className="board-item-body">
+                    <div className="board-item-name">{ITEM_NAME[itemType]}</div>
+                    <div className="board-item-recipe">{ITEM_RECIPE[itemType]}</div>
+                    {canCraftThisNow && (
+                      <div className="board-item-cta">ZLOŽIŤ A VZIAŤ</div>
+                    )}
+                    {!canCraftThisNow && playerHasCards && mode.kind !== 'craft' && (
+                      <div className="board-item-hint">Máš karty!</div>
+                    )}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {/* Kontextové lišty (dobratie / výber cieľa / výroba / Rotation / prebytok / chyba / multiplayer) */}
+      {(multiplayer?.hostDisconnected ||
+        (multiplayer?.role === 'host' && activePlayerOffline) ||
+        errorToast ||
+        isDrawing ||
+        mode.kind !== 'none' ||
+        (isMyTurn && view.phase === 'overflow') ||
+        !me.alive) && (
+        <div className="context-banner comic-box">
+          {multiplayer?.hostDisconnected && (
+            <div className="context-row">
+              <span className="txt-danger">
+                ⚠ Hostiteľ stratil pripojenie alebo ukončil miestnosť.
+              </span>
+              <button type="button" className="btn btn-danger btn-sm" onClick={onMenu}>
+                Opustiť miestnosť
+              </button>
+            </div>
+          )}
+
+          {!multiplayer?.hostDisconnected &&
+            multiplayer?.role === 'host' &&
+            activePlayerOffline && (
+              <div className="context-row">
+                <span className="txt-danger">
+                  ⚠ Hráč <strong>{currentActorName}</strong> je momentálne offline.
+                </span>
+                {multiplayer.onAiTakeover && (
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={multiplayer.onAiTakeover}
+                  >
+                    🤖 Odohrať krok za {currentActorName} (AI)
+                  </button>
+                )}
+              </div>
+            )}
+
+          {errorToast && <span className="txt-danger">⚠ {errorToast}</span>}
+
+          {!errorToast && isDrawing && (
+            <span>
+              <strong>Fáza dobratia:</strong> vyber si <strong>1 z 3 viditeľných kariet</strong> v
+              otvorenej ponuke vľavo, alebo zariskuj a potiahni <strong>1 kartu naslepo</strong> z
+              ťahacieho balíčka.
+            </span>
+          )}
+
+          {!me.alive && (
+            <span>
+              ☠ Bol si vyradený. Sleduješ zvyšok partie, kým nezostane posledný preživší...
+            </span>
+          )}
+
+          {isMyTurn && view.phase === 'overflow' && (
+            <span className="txt-danger">
+              <strong>Limit ruky ({view.config.handLimit}):</strong> Máš {myHand.length} kariet –
+              klikni na kartu v ruke, ktorú chceš vyložiť na stôl.
+            </span>
+          )}
+
+          {mode.kind === 'confirmRotation' && (
+            <div className="context-row">
+              <span>
+                <strong>Rotation ({SPECIAL_POINTS.rotation} b.):</strong> zahraj efekt (odhodí sa a
+                zamieša kartu za oknom) alebo vylož na stôl pre isté {SPECIAL_POINTS.rotation} body.
+              </span>
+              <div className="btn-group">
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => dispatch({ type: 'PLAY_ROTATION', cardId: mode.cardId })}
+                >
+                  Zahrať efekt (odhodí sa)
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-safe btn-sm"
+                  onClick={() => dispatch({ type: 'LAY_DOWN', cardId: mode.cardId })}
+                >
+                  Vyložiť na stôl (+{SPECIAL_POINTS.rotation} b.)
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => {
+                    sound.playClick();
+                    setMode({ kind: 'none' });
+                  }}
+                >
+                  Zrušiť
+                </button>
+              </div>
+            </div>
+          )}
+
+          {(mode.kind === 'targetSteal' ||
+            mode.kind === 'targetSpy' ||
+            mode.kind === 'targetBoot' ||
+            mode.kind === 'targetAxeBarricade') && (
+            <div className="context-row">
+              <span>
+                {mode.kind === 'targetBoot'
+                  ? view.knowledge.door === 'locked'
+                    ? '⚠ Pozor: Dvere sú ZAMKNUTÉ – vykopnutie zlyhá a Topánka sa zničí! (Najprv ich musí niekto odomknúť Kľúčom.)'
+                    : 'Vyber súpera hore, ktorého chceš vykopnúť von Topánkou!'
+                  : mode.kind === 'targetAxeBarricade'
+                    ? '🪓 Sekera – Rozbiť Barikádu: klikni na súpera hore s Barikádou a znič ju do konca noci!'
+                    : mode.kind === 'targetSteal'
+                      ? opponents.some((o) => o.alive && o.handCount > 0)
+                        ? `Steal Blind (${SPECIAL_POINTS.steal} b.): vyber súpera hore pre krádež (karta sa odhodí) alebo vylož na stôl pre +${SPECIAL_POINTS.steal} b.`
+                        : `Žiadny súper nemá karty v ruke – môžeš Steal Blind vyložiť na stôl pre +${SPECIAL_POINTS.steal} b.`
+                      : `Spy (${SPECIAL_POINTS.spy} b.): vyber súpera hore pre prezretie ruky (karta sa odhodí) alebo vylož na stôl pre +${SPECIAL_POINTS.spy} b.`}
+              </span>
+              <div className="btn-group">
+                {mode.kind === 'targetAxeBarricade' && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => {
+                      sound.playClick();
+                      setMode({ kind: 'axeChoice', itemId: mode.itemId });
+                    }}
+                  >
+                    ← Späť na výber
+                  </button>
+                )}
+                {mode.kind === 'targetSteal' && (
+                  <button
+                    type="button"
+                    className="btn btn-safe btn-sm"
+                    onClick={() => dispatch({ type: 'LAY_DOWN', cardId: mode.cardId })}
+                  >
+                    Vyložiť na stôl (+{SPECIAL_POINTS.steal} b.)
+                  </button>
+                )}
+                {mode.kind === 'targetSpy' && (
+                  <button
+                    type="button"
+                    className="btn btn-safe btn-sm"
+                    onClick={() => dispatch({ type: 'LAY_DOWN', cardId: mode.cardId })}
+                  >
+                    Vyložiť na stôl (+{SPECIAL_POINTS.spy} b.)
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => {
+                    sound.playClick();
+                    setMode({ kind: 'none' });
+                  }}
+                >
+                  Zrušiť
+                </button>
+              </div>
+            </div>
+          )}
+
+          {mode.kind === 'craft' && (
+            <div className="context-row craft-bar">
+              <div>
+                <strong>Výroba predmetu ({mode.selectedIds.length}/4):</strong> klikni na 4 karty{' '}
+                <strong>výhradne z tvojej tajnej ruky</strong> (4 rovnaké farby alebo 4 rovnaké čísla
+                1–4; max 2 Universal – bez kariet na stole a bez špeciálnych kariet).
+              </div>
+              <div className="btn-group">
+                {craftRecipes.map((rec) => (
+                  <button
+                    key={rec}
+                    type="button"
+                    className="btn btn-safe btn-sm"
+                    title={ITEM_DESC[rec]}
+                    onClick={() =>
+                      dispatch({ type: 'CRAFT', cardIds: mode.selectedIds, item: rec })
+                    }
+                  >
+                    Zložiť: {ITEM_NAME[rec]} ({ITEM_RECIPE[rec]})
+                  </button>
+                ))}
+                {mode.selectedIds.length === 4 && craftRecipes.length === 0 && (
+                  <span className="txt-danger">
+                    {takenMatchingRecipes.length > 0
+                      ? `${takenMatchingRecipes.map((r) => ITEM_NAME[r]).join(' / ')} už túto noc niekto vzal z plochy.`
+                      : 'Neplatná štvorica kariet.'}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => {
+                    sound.playClick();
+                    setMode({ kind: 'none' });
+                  }}
+                >
+                  Zavrieť
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Spodný HUD hráča */}
+      <section className={`player-hud comic-box ${isMyTurn ? 'hud-my-turn' : ''}`}>
+        <div className="hud-header">
+          <div className="hud-identity">
+            <PortraitIcon id={me.portrait} alive={me.alive} size={34} />
+            <div>
+              <div className="hud-name">{me.name}</div>
+              <div className="candles-row" title={`Tvoja Sanity: ${me.sanity} / 7`}>
+                {Array.from({ length: view.config.maxSanity }).map((_, i) => (
+                  <CandleIcon key={i} lit={i < me.sanity} size={13} />
+                ))}
+                <span className="sanity-num">{me.sanity} / 7</span>
+              </div>
+            </div>
+          </div>
+
+          <div className="hud-meters">
+            <div className="meter-chip" title="Tvoje celkové body na konci noci (stôl + tajná ruka)">
+              Body: <strong>{myScore}</strong>{' '}
+              <span className="muted meter-detail">
+                ({sumPoints(me.table)}+{sumPoints(myHand)})
+              </span>
+            </div>
+            <div className="meter-chip">
+              Akcie:{' '}
+              <strong>
+                {view.turnState.cardActions}/{view.config.cardActionsPerTurn}
+              </strong>
+            </div>
+            <div className={`meter-chip ${myHand.length > view.config.handLimit ? 'meter-warn' : ''}`}>
+              Ruka: <strong>{myHand.length}/{view.config.handLimit}</strong>
+            </div>
+          </div>
+
+          <div className="hud-actions">
+            <button
+              type="button"
+              className="btn btn-secondary"
+              disabled={!canSneakPeek || blindPeek !== null}
+              title={
+                me.sanity < view.config.sneakPeekMinSanity
+                  ? 'Zakázané pri Sanity 1'
+                  : 'Potiahni roletu v strede stola a tajne nakukni za okno (−1 Sanity)'
+              }
+              onClick={handleWindowBlindClick}
+            >
+              👁 Sneak Peek (−1)
+            </button>
+
+            <button
+              type="button"
+              className={`btn ${mode.kind === 'craft' ? 'btn-primary' : canCraftNow ? 'btn-safe' : 'btn-secondary'}`}
+              disabled={!isMyTurn || view.phase !== 'main' || view.turnState.crafted || view.availableItems.length === 0}
+              title={
+                colorHint.length > 0
+                  ? `Máš karty v ruke na: ${colorHint.join(', ')}`
+                  : 'Vyrob voľný predmet z plochy zo 4 kariet v tajnej ruke (max 1× za ťah, mimo limitu 2 kariet)'
+              }
+              onClick={() => {
+                sound.playClick();
+                setMode(mode.kind === 'craft' ? { kind: 'none' } : { kind: 'craft', selectedIds: [] });
+              }}
+            >
+              🛠 Vyrobiť predmet {canCraftNow && mode.kind !== 'craft' ? `(${colorHint.length})` : ''}
+            </button>
+
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={!isMyTurn || view.phase !== 'main'}
+              onClick={() => dispatch({ type: 'END_TURN' })}
+            >
+              Ukončiť ťah →
+            </button>
+          </div>
+        </div>
+
+        <div className="hud-zones">
+          {/* Tvoj stôl */}
+          <div className="zone-table">
+            <div className="zone-label">
+              TVOJ STÔL ({me.table.length}){' '}
+              <span className="muted">
+                {mode.kind === 'craft'
+                  ? '• karty na stole sa na výrobu nepočítajú'
+                  : '• chránené pred krádežou'}
+              </span>
+            </div>
+            <div className="cards-strip">
+              {me.table.length === 0 ? (
+                <div className="zone-empty">Zatiaľ bez vyložených kariet</div>
+              ) : (
+                me.table.map((c) => <CardView key={c.id} card={c} compact disabled />)
+              )}
+            </div>
+          </div>
+
+          {/* Tvoja ruka */}
+          <div className="zone-hand">
+            <div className="zone-label">
+              TVOJA TAJNÁ RUKA ({myHand.length}){' '}
+              <span className="muted">
+                {isDrawing
+                  ? '• najprv si dober 1 kartu z ponuky alebo balíčka'
+                  : mode.kind === 'craft'
+                    ? '• vyber 4 farebné karty / Universal do štvorice'
+                    : view.phase === 'overflow'
+                      ? '• klikni na kartu na vyloženie'
+                      : isMyTurn
+                        ? '• klikni pre vyloženie alebo zahranie'
+                        : ''}
+              </span>
+            </div>
+            <div className="cards-strip hand-strip">
+              {myHand.length === 0 ? (
+                <div className="zone-empty">Prázdna ruka</div>
+              ) : (
+                myHand.map((c) => {
+                  const selected =
+                    (mode.kind === 'craft' && mode.selectedIds.includes(c.id)) ||
+                    (mode.kind === 'confirmRotation' && mode.cardId === c.id) ||
+                    (mode.kind === 'targetSteal' && mode.cardId === c.id) ||
+                    (mode.kind === 'targetSpy' && mode.cardId === c.id);
+
+                  const disabled =
+                    !isMyTurn ||
+                    view.phase === 'draw' ||
+                    (mode.kind === 'craft' && !isCraftableCard(c));
+
+                  return (
+                    <CardView
+                      key={c.id}
+                      card={c}
+                      selected={selected}
+                      highlight={
+                        (view.phase === 'overflow' && isMyTurn) ||
+                        (mode.kind === 'craft' && isCraftableCard(c))
+                      }
+                      disabled={disabled}
+                      badge={
+                        isMyTurn && view.phase === 'main' && mode.kind === 'none' && !isNumber(c) && c.kind !== 'universal'
+                          ? SPECIAL_NAME[c.kind] === 'Rotation'
+                            ? 'AKCIA'
+                            : 'CIEĽ'
+                          : undefined
+                      }
+                      onClick={() => handleHandCardClick(c)}
+                    />
+                  );
+                })
+              )}
+            </div>
+          </div>
+
+          {/* Tvoje predmety */}
+          <div className="zone-items">
+            <div className="zone-label">TVOJE PREDMETY ({me.items.length})</div>
+            <div className="items-strip">
+              {me.items.length === 0 ? (
+                <div className="zone-empty">
+                  Poskladaj 4 karty z ruky pre Baterku, Kľúč, Topánku, Sekeru či Barikádu
+                </div>
+              ) : (
+                me.items.map((it) => (
+                  <ItemBadge
+                    key={it.id}
+                    type={it.type}
+                    size="md"
+                    clickable={isMyTurn && view.phase === 'main' && ITEM_ACTIVE[it.type]}
+                    onClick={() => handleItemClick(it.id, it.type)}
+                  />
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Modály & Overlays */}
+      {showNotebook && (
+        <NotebookModal
+          knowledge={view.knowledge}
+          activity={view.activity}
+          players={view.players}
+          round={view.round}
+          onClose={() => setShowNotebook(false)}
+        />
+      )}
+
+      {mode.kind === 'keyChoice' && (
+        <KeyChoiceModal
+          onChoose={(lock) => dispatch({ type: 'USE_KEY', itemId: mode.itemId, lock })}
+          onCancel={() => setMode({ kind: 'none' })}
+        />
+      )}
+
+      {mode.kind === 'axeChoice' && (
+        <AxeChoiceModal
+          axeLevel={axeLevel}
+          affectedCount={axeAffectedCount}
+          barricadeHolders={barricadeHolders}
+          onEqualize={() =>
+            dispatch({ type: 'USE_AXE', itemId: mode.itemId, mode: 'equalize' })
+          }
+          onBreakBarricade={() => {
+            sound.playClick();
+            setMode({ kind: 'targetAxeBarricade', itemId: mode.itemId });
+          }}
+          onCancel={() => {
+            sound.playClick();
+            setMode({ kind: 'none' });
+          }}
+        />
+      )}
+
+      {spyPopup && (
+        <div className="modal-backdrop" onClick={() => setSpyPopup(null)}>
+          <div className="modal-box comic-box" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h2>🔍 TAJNÁ RUKA: {spyPopup.targetName}</h2>
+              <button type="button" className="btn btn-ghost" onClick={() => setSpyPopup(null)}>
+                ✕
+              </button>
+            </div>
+            <p className="muted">Snímka bola uložená do tvojho Detektívneho zápisníka.</p>
+            <div className="cards-strip" style={{ justifyContent: 'center', padding: '14px 0' }}>
+              {spyPopup.cards.length === 0 ? (
+                <span className="muted">Súper má prázdnu ruku.</span>
+              ) : (
+                spyPopup.cards.map((c) => <CardView key={c.id} card={c} disabled />)
+              )}
+            </div>
+            <button
+              type="button"
+              className="btn btn-primary"
+              style={{ width: '100%' }}
+              onClick={() => setSpyPopup(null)}
+            >
+              Zapamätať si
+            </button>
+          </div>
+        </div>
+      )}
+
+      {showPeekOverlay && view.roundResult && (
+        <PeekOverlay
+          result={view.roundResult}
+          players={view.players}
+          isGameOver={view.phase === 'gameOver'}
+          disableJumpscare={settings.disableJumpscare}
+          continueLabel={
+            multiplayer && view.phase === 'roundEnd'
+              ? mpIAmReady
+                ? `✓ Čakám na ostatných (${mpReadyCount}/${Math.max(1, mpOnlineHumans.length)})...`
+                : `Pripravený na Noc ${view.roundResult.round + 1} (${mpReadyCount}/${Math.max(1, mpOnlineHumans.length)})`
+              : undefined
+          }
+          continueDisabled={Boolean(multiplayer && view.phase === 'roundEnd' && mpIAmReady)}
+          secondaryAction={
+            multiplayer && multiplayer.role === 'host' && view.phase === 'roundEnd'
+              ? {
+                  label: `Spustiť Noc ${view.roundResult.round + 1} hneď`,
+                  onClick: () => multiplayer.onRoundReady(view.roundResult!.round, true),
+                }
+              : undefined
+          }
+          onContinue={() => {
+            if (view.phase === 'gameOver') {
+              setPeekAckRound(view.roundResult!.round);
+            } else if (multiplayer) {
+              multiplayer.onRoundReady(view.roundResult!.round, false);
+            } else {
+              dispatch({ type: 'NEXT_ROUND' });
+            }
+          }}
+        />
+      )}
+
+      {showGameOver && (
+        <GameOverModal
+          winnerId={view.winner}
+          viewerId={myId}
+          players={view.players}
+          rounds={view.round}
+          canPlayAgain={!multiplayer || multiplayer.role === 'host'}
+          playAgainLabel={multiplayer ? 'Hrať znova (všetci)' : 'Hrať znova'}
+          menuLabel={multiplayer ? 'Opustiť miestnosť' : 'Hlavné menu'}
+          onPlayAgain={onPlayAgain}
+          onBackToLobby={
+            multiplayer?.role === 'host' ? multiplayer.onReturnToLobby : undefined
+          }
+          onMenu={onMenu}
+        />
+      )}
+    </div>
+  );
+};
