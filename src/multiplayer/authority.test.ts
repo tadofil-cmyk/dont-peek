@@ -255,18 +255,18 @@ describe('HostAuthority (authoritative multiplayer engine & filtering)', () => {
     const state = auth.getGameState()!;
     state.deck = [];
     state.windowCard = 'monster';
-    state.players[0].hand = [{ id: 'b2', kind: 'number', color: 'blue', value: 2 }];
-    state.players[0].table = [];
+    state.players[0].hand = [];
+    state.players[0].table = [{ id: 'b2', kind: 'number', color: 'blue', value: 2 }];
     state.players[0].sanity = 7;
     state.players[0].items = [];
 
-    state.players[1].hand = [{ id: 'spy2', kind: 'spy' }]; // Spy = 2 body -> remíza s hráčom 0!
-    state.players[1].table = [];
+    state.players[1].hand = [];
+    state.players[1].table = [{ id: 'spy2', kind: 'spy' }]; // Spy = 2 body -> remíza s hráčom 0!
     state.players[1].sanity = 6;
     state.players[1].items = [];
 
-    state.players[2].hand = [{ id: 'r4', kind: 'number', color: 'red', value: 4 }];
-    state.players[2].table = [];
+    state.players[2].hand = [];
+    state.players[2].table = [{ id: 'r4', kind: 'number', color: 'red', value: 4 }];
     state.players[2].sanity = 7;
     state.players[2].items = [];
 

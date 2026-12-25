@@ -74,7 +74,7 @@ export const RulesModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
             <h3>Koniec noci a tresty</h3>
             <ul>
               <li>
-                <strong>Doťahaný balíček → Peek:</strong> ide hráč s najnižším súčtom bodov <strong>všetkých kariet</strong> (stôl + tajná ruka; žiadna karta nemá 0 bodov). Pri remíze na najnižšom skóre idú k oknu <strong>všetci remizujúci naraz</strong> a každý dostane <strong>plný trest</strong> (poškodenie sa nedelí). Prázdne okno = <strong>−1 Sanity</strong> (Baterka = 0), Príšera = <strong>−4 Sanity</strong>.
+                <strong>Doťahaný balíček → Peek:</strong> ide hráč s najnižším súčtom bodov <strong>vyložených na stole</strong> (karty v ruke sa do vyhodnotenia nerátajú; žiadna karta nemá 0 bodov). Pri remíze na najnižšom skóre idú k oknu <strong>všetci remizujúci naraz</strong> a každý dostane <strong>plný trest</strong> (poškodenie sa nedelí). Prázdne okno = <strong>−1 Sanity</strong> (Baterka = 0), Príšera = <strong>−4 Sanity</strong>.
               </li>
               <li>
                 <strong>Topánka (Kick Out):</strong> dvere sú na začiatku noci vždy <strong>zamknuté</strong>, preto Topánka nefunguje, kým ich niekto Kľúčom neodomkne (nový stav po Kľúči zostáva tajný). Pri odomknutých dverách okamžite vyhodnotí okno na vykopnutom a noc končí bez Peeku. Prázdno = <strong>−2 Sanity</strong> (Baterka = 0), Príšera = <strong>−4 Sanity</strong>.

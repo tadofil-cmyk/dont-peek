@@ -308,12 +308,12 @@ describe("Don't Peek – rules engine", () => {
     // Na konci noci sa po rozbití Barikády už neuchráni pred Príšerou
     s.deck = [];
     s.windowCard = 'monster';
-    s.players[victim].hand = [cardN('v1', 'blue', 1)];
-    s.players[victim].table = [];
-    s.players[actor].hand = [cardN('a1', 'blue', 4), cardN('a2', 'red', 4)];
-    s.players[actor].table = [];
-    s.players[third].hand = [cardN('t1', 'green', 4), cardN('t2', 'yellow', 4)];
-    s.players[third].table = [];
+    s.players[victim].hand = [];
+    s.players[victim].table = [cardN('v1', 'blue', 1)];
+    s.players[actor].hand = [];
+    s.players[actor].table = [cardN('a1', 'blue', 4), cardN('a2', 'red', 4)];
+    s.players[third].hand = [];
+    s.players[third].table = [cardN('t1', 'green', 4), cardN('t2', 'yellow', 4)];
 
     s = applyAction(s, { type: 'END_TURN' });
     expect(s.roundResult?.kind).toBe('peek');
@@ -442,18 +442,18 @@ describe("Don't Peek – rules engine", () => {
     let s: GameState = drawDeckToMain(createGame({ playerCount: 3, seed: 5 }));
     s.deck = [];
     s.windowCard = 'empty';
-    s.players[0].hand = [cardN('h0', 'blue', 2)];
-    s.players[0].table = [];
+    s.players[0].hand = [cardN('h0k', 'blue', 4)]; // karty v ruke sa do skóre nerátajú!
+    s.players[0].table = [cardN('h0', 'blue', 2)];
     s.players[0].sanity = 6;
     s.players[0].items = [];
 
-    s.players[1].hand = [cardN('h1', 'red', 2)];
-    s.players[1].table = [];
+    s.players[1].hand = [cardN('h1k', 'red', 4)];
+    s.players[1].table = [cardN('h1', 'red', 2)];
     s.players[1].sanity = 7;
     s.players[1].items = [{ id: 'bar1', type: 'barricade' }];
 
-    s.players[2].hand = [cardN('h2', 'green', 4)];
-    s.players[2].table = [];
+    s.players[2].hand = [cardN('h2k', 'green', 1)];
+    s.players[2].table = [cardN('h2', 'green', 4)];
     s.players[2].sanity = 7;
     s.players[2].items = [];
 
@@ -483,9 +483,9 @@ describe("Don't Peek – rules engine", () => {
       isVictim: false,
     });
     // Karty v ruke zostali zachované
-    expect(s.players[0].hand.map((c) => c.id)).toEqual(['h0']);
-    expect(s.players[1].hand.map((c) => c.id)).toEqual(['h1']);
-    expect(s.players[2].hand.map((c) => c.id)).toEqual(['h2']);
+    expect(s.players[0].hand.map((c) => c.id)).toEqual(['h0k']);
+    expect(s.players[1].hand.map((c) => c.id)).toEqual(['h1k']);
+    expect(s.players[2].hand.map((c) => c.id)).toEqual(['h2k']);
 
     // Ďalšie kolo rozdá 2 karty navyše a začne vo fáze draw s 3 kartami v ponuke
     s = applyAction(s, { type: 'NEXT_ROUND' });
@@ -503,23 +503,23 @@ describe("Don't Peek – rules engine", () => {
     sMonster.deck = [];
     sMonster.windowCard = 'monster';
 
-    sMonster.players[0].hand = [cardN('m0', 'blue', 3)];
-    sMonster.players[0].table = [];
+    sMonster.players[0].hand = [];
+    sMonster.players[0].table = [cardN('m0', 'blue', 3)];
     sMonster.players[0].sanity = 7;
     sMonster.players[0].items = [];
 
-    sMonster.players[1].hand = [cardN('m1a', 'red', 1)];
-    sMonster.players[1].table = [cardN('m1b', 'green', 2)]; // 3 b. -> remíza!
+    sMonster.players[1].hand = [];
+    sMonster.players[1].table = [cardN('m1a', 'red', 1), cardN('m1b', 'green', 2)]; // 3 b. -> remíza!
     sMonster.players[1].sanity = 5;
     sMonster.players[1].items = [];
 
-    sMonster.players[2].hand = [cardN('m2', 'yellow', 4), cardN('m2b', 'blue', 4)]; // 8 b.
-    sMonster.players[2].table = [];
+    sMonster.players[2].hand = [];
+    sMonster.players[2].table = [cardN('m2', 'yellow', 4), cardN('m2b', 'blue', 4)]; // 8 b.
     sMonster.players[2].sanity = 7;
     sMonster.players[2].items = [];
 
-    sMonster.players[3].hand = [cardN('m3', 'red', 4)]; // 4 b.
-    sMonster.players[3].table = [];
+    sMonster.players[3].hand = [];
+    sMonster.players[3].table = [cardN('m3', 'red', 4)]; // 4 b.
     sMonster.players[3].sanity = 7;
     sMonster.players[3].items = [];
 
@@ -545,20 +545,20 @@ describe("Don't Peek – rules engine", () => {
     let sEmpty = drawDeckToMain(createGame({ playerCount: 4, seed: 402 }));
     sEmpty.deck = [];
     sEmpty.windowCard = 'empty';
-    sEmpty.players[0].hand = [cardN('e0', 'blue', 2)];
-    sEmpty.players[0].table = [];
+    sEmpty.players[0].hand = [];
+    sEmpty.players[0].table = [cardN('e0', 'blue', 2)];
     sEmpty.players[0].items = [{ id: 'fl0', type: 'flashlight' }];
 
-    sEmpty.players[1].hand = [{ id: 'sp1', kind: 'spy' }]; // Spy = 2 body! Remíza s hráčom 0 a 2
-    sEmpty.players[1].table = [];
+    sEmpty.players[1].hand = [];
+    sEmpty.players[1].table = [{ id: 'sp1', kind: 'spy' }]; // Spy = 2 body! Remíza s hráčom 0 a 2
     sEmpty.players[1].items = [];
 
-    sEmpty.players[2].hand = [cardN('e2', 'red', 2)];
-    sEmpty.players[2].table = [];
+    sEmpty.players[2].hand = [];
+    sEmpty.players[2].table = [cardN('e2', 'red', 2)];
     sEmpty.players[2].items = [];
 
-    sEmpty.players[3].hand = [cardN('e3', 'green', 4)];
-    sEmpty.players[3].table = [];
+    sEmpty.players[3].hand = [];
+    sEmpty.players[3].table = [cardN('e3', 'green', 4)];
     sEmpty.players[3].items = [];
 
     sEmpty = applyAction(sEmpty, { type: 'END_TURN' });
@@ -715,17 +715,17 @@ describe("Don't Peek – rules engine", () => {
     expect(cardPoints({ id: 'sp', kind: 'spy' })).toBe(2);
     expect(cardPoints({ id: 'u', kind: 'universal' })).toBe(5);
 
-    // Špeciálne karty a Universal sa počítajú do skóre pri Peeku (stôl + ruka)
+    // Špeciálne karty a Universal sa počítajú do skóre pri Peeku (iba vyložené na stole)
     let s = drawDeckToMain(createGame({ playerCount: 3, seed: 31 }));
     s.deck = [];
     s.windowCard = 'empty';
-    s.players[0].hand = [{ id: 'u1', kind: 'universal' }]; // 5 bodov
-    s.players[0].table = [];
+    s.players[0].hand = [];
+    s.players[0].table = [{ id: 'u1', kind: 'universal' }]; // 5 bodov
     s.players[1].hand = [];
     s.players[1].table = [{ id: 'sp1', kind: 'spy' }]; // 2 body -> najnižší!
-    s.players[2].hand = [cardN('c1', 'blue', 3)]; // 3 body
-    s.players[2].table = [];
-    expect(sumPoints(s.players[0].hand)).toBe(5);
+    s.players[2].hand = [];
+    s.players[2].table = [cardN('c1', 'blue', 3)]; // 3 body
+    expect(sumPoints(s.players[0].table)).toBe(5);
     expect(sumPoints(s.players[1].table)).toBe(2);
 
     s = applyAction(s, { type: 'END_TURN' });

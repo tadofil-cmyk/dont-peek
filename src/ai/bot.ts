@@ -8,19 +8,9 @@ interface CraftOption {
   pointCost: number;
 }
 
-/** Odhady bodov súperov iba na základe verejných dát a zápisníka bota. */
-function estimatePlayerScore(view: PlayerView, p: PublicPlayerView): number {
-  const tablePts = sumPoints(p.table);
-  if (p.id === view.viewerId && p.hand) {
-    return tablePts + sumPoints(p.hand);
-  }
-  const snap = view.knowledge.spied[p.id];
-  if (snap && snap.round === view.round && view.turn - snap.turn <= 4) {
-    const knownAvg = snap.cards.length > 0 ? sumPoints(snap.cards) / snap.cards.length : 2.92;
-    return tablePts + p.handCount * knownAvg;
-  }
-  // Priemerná bodová hodnota náhodnej karty v balíčku: (32*2.5 + 8*4 + 4*2 + 4*5) / 48 ≈ 2.92
-  return tablePts + p.handCount * 2.92;
+/** Skóre hráča na konci kola tvoria výhradne vyložené karty na stole. */
+function estimatePlayerScore(_view: PlayerView, p: PublicPlayerView): number {
+  return sumPoints(p.table);
 }
 
 function findBestCraftOption(
@@ -759,36 +749,43 @@ export function chooseBotAction(view: PlayerView, rand: () => number): Action {
         return { type: 'LAY_DOWN', cardId: sorted[0].id };
       }
 
-      // Na úplnom konci kola (deckCount === 0) už súperi nekradnú a karty v ruke prechádzajú do ďalšej noci
-      if (view.deckCount > 0) {
-        const lateProtect = view.deckCount <= 4;
-        const unprotected = hand.filter((c) => !craftPlan.protectedCardIds.has(c.id));
-        const layPool = lateProtect
-          ? unprotected
-          : unprotected.filter((c) => c.kind === 'number' || c.kind === 'universal');
-        const highPointPool = layPool.filter((c) => cardPoints(c) >= 3);
-        const makeRoom = hand.length >= view.config.handLimit && layPool.length > 0;
-        const wantProtect =
-          highPointPool.length > 0 && hand.length >= 4 && (rand() < 0.5 || lateProtect);
+      // Vyloženie karty na stôl (jediný spôsob, ako získať body do vyhodnotenia noci)
+      const lateProtect = view.deckCount <= 6;
+      const unprotected = hand.filter((c) => !craftPlan.protectedCardIds.has(c.id));
+      const layPool = lateProtect
+        ? unprotected
+        : unprotected.filter((c) => c.kind === 'number' || c.kind === 'universal');
+      const highPointPool = layPool.filter((c) => cardPoints(c) >= 3);
+      const makeRoom = hand.length >= view.config.handLimit && layPool.length > 0;
+      const mustScore =
+        !hasBarricade &&
+        layPool.length > 0 &&
+        (likelyLowest || view.deckCount <= 2);
+      const wantProtect =
+        highPointPool.length > 0 && (hand.length >= 4 || lateProtect) && (rand() < 0.65 || lateProtect);
 
-        if (makeRoom) {
-          const sorted = [...layPool].sort(
-            (a, b) =>
-              cardKeepPriority(a, craftPlan, view.deckCount) -
-              cardKeepPriority(b, craftPlan, view.deckCount),
-          );
-          return { type: 'LAY_DOWN', cardId: sorted[0].id };
-        }
+      if (makeRoom) {
+        const sorted = [...layPool].sort(
+          (a, b) =>
+            cardKeepPriority(a, craftPlan, view.deckCount) -
+            cardKeepPriority(b, craftPlan, view.deckCount),
+        );
+        return { type: 'LAY_DOWN', cardId: sorted[0].id };
+      }
 
-        if (wantProtect) {
-          const sorted = [...highPointPool].sort((a, b) => cardPoints(b) - cardPoints(a));
-          return { type: 'LAY_DOWN', cardId: sorted[0].id };
-        }
+      if (mustScore) {
+        const sorted = [...layPool].sort((a, b) => cardPoints(b) - cardPoints(a));
+        return { type: 'LAY_DOWN', cardId: sorted[0].id };
+      }
 
-        if (bluff && view.turnState.cardActions === 0 && layPool.length > 0) {
-          const sorted = [...layPool].sort((a, b) => cardPoints(a) - cardPoints(b));
-          return { type: 'LAY_DOWN', cardId: sorted[0].id };
-        }
+      if (wantProtect) {
+        const sorted = [...highPointPool].sort((a, b) => cardPoints(b) - cardPoints(a));
+        return { type: 'LAY_DOWN', cardId: sorted[0].id };
+      }
+
+      if (bluff && view.turnState.cardActions === 0 && layPool.length > 0) {
+        const sorted = [...layPool].sort((a, b) => cardPoints(a) - cardPoints(b));
+        return { type: 'LAY_DOWN', cardId: sorted[0].id };
       }
     }
   }

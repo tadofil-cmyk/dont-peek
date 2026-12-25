@@ -409,7 +409,7 @@ function resolvePeek(s: GameState): void {
     sanityBefore.set(p.id, p.sanity);
     if (p.alive) {
       aliveBefore.add(p.id);
-      scoresBefore.set(p.id, sumPoints(p.table) + sumPoints(p.hand));
+      scoresBefore.set(p.id, sumPoints(p.table));
     } else {
       scoresBefore.set(p.id, 0);
     }
@@ -1015,7 +1015,7 @@ export function applyAction(state: GameState, action: Action): GameState {
         sanityBefore.set(p.id, p.sanity);
         if (p.alive) {
           aliveBefore.add(p.id);
-          scoresBefore.set(p.id, sumPoints(p.table) + sumPoints(p.hand));
+          scoresBefore.set(p.id, sumPoints(p.table));
         } else {
           scoresBefore.set(p.id, 0);
         }

@@ -189,7 +189,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
   const isDiscarding = isMyTurn && view.phase === 'discard';
   const myHand = me.hand ?? [];
   const excessHandCount = Math.max(0, myHand.length - view.config.handLimit);
-  const myScore = sumPoints(me.table) + sumPoints(myHand);
+  const myScore = sumPoints(me.table);
 
   // Keď sa skončí náš ťah alebo zmení fáza, vyresetujeme lokálny rozpracovaný výber
   useEffect(() => {
@@ -1331,11 +1331,8 @@ export const GameScreen: React.FC<GameScreenProps> = ({
           </div>
 
           <div className="hud-meters">
-            <div className="meter-chip" title="Tvoje celkové body na konci noci (stôl + tajná ruka)">
-              Body: <strong>{myScore}</strong>{' '}
-              <span className="muted meter-detail">
-                ({sumPoints(me.table)}+{sumPoints(myHand)})
-              </span>
+            <div className="meter-chip" title="Tvoje body vyložené na stole (iba tie sa rátajú na konci noci)">
+              Body: <strong>{myScore}</strong>
             </div>
             <div className="meter-chip">
               Akcie:{' '}
