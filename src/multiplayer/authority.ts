@@ -72,6 +72,7 @@ export class HostAuthority {
       players: this.players.map((p) => ({ ...p })),
       botCount: this.botCount,
       readyClientIds: Array.from(this.readyClientIds),
+      stateVersion: this.stateVersion,
       version: this.lobbyVersion,
     };
   }
@@ -312,10 +313,11 @@ export class HostAuthority {
     }
 
     this.gameState = applyAction(this.gameState, action);
-    if (this.gameState.phase !== 'roundEnd') {
-      this.readyClientIds.clear();
-    }
+    this.readyClientIds.clear();
     this.stateVersion += 1;
+    if (this.gameState.phase === 'roundEnd' || this.gameState.phase === 'gameOver') {
+      this.bumpLobby();
+    }
     return { ok: true, stateChanged: true };
   }
 
@@ -355,7 +357,7 @@ export class HostAuthority {
   stepBotTurn(rand: () => number, allowDisconnectedHuman = false): boolean {
     if (this.status !== 'playing' || !this.gameState) return false;
     const s = this.gameState;
-    if (s.phase !== 'draw' && s.phase !== 'main' && s.phase !== 'overflow') return false;
+    if (s.phase !== 'draw' && s.phase !== 'main' && s.phase !== 'discard') return false;
     const active = s.players[s.current];
     if (!active || !active.alive) return false;
 
@@ -368,10 +370,11 @@ export class HostAuthority {
     const botView = getPlayerView(s, active.id);
     const action = chooseBotAction(botView, rand);
     this.gameState = applyAction(s, action);
-    if (this.gameState.phase !== 'roundEnd') {
-      this.readyClientIds.clear();
-    }
+    this.readyClientIds.clear();
     this.stateVersion += 1;
+    if (this.gameState.phase === 'roundEnd' || this.gameState.phase === 'gameOver') {
+      this.bumpLobby();
+    }
     return true;
   }
 

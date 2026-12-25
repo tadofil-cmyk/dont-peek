@@ -50,7 +50,13 @@ describe('Bot simulations (sanity check & pacing)', () => {
         }
 
         expect(state.phase).toBe('gameOver');
-        expect(state.winner).not.toBeNull();
+        const aliveSurvivors = state.players.filter((p) => p.alive);
+        expect(aliveSurvivors.length).toBeLessThanOrEqual(1);
+        if (aliveSurvivors.length === 1) {
+          expect(state.winner).toBe(aliveSurvivors[0].id);
+        } else {
+          expect(state.winner).toBeNull();
+        }
         expect(safety).toBeLessThan(4000);
         if (playerCount === 4) rounds.push(state.round);
       }

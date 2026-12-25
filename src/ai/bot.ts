@@ -16,11 +16,11 @@ function estimatePlayerScore(view: PlayerView, p: PublicPlayerView): number {
   }
   const snap = view.knowledge.spied[p.id];
   if (snap && snap.round === view.round && view.turn - snap.turn <= 4) {
-    const knownAvg = snap.cards.length > 0 ? sumPoints(snap.cards) / snap.cards.length : 3.1;
+    const knownAvg = snap.cards.length > 0 ? sumPoints(snap.cards) / snap.cards.length : 2.92;
     return tablePts + p.handCount * knownAvg;
   }
-  // Priemerná bodová hodnota náhodnej karty v balíčku: (32*2.5 + 12*4 + 4*5) / 48 ≈ 3.08
-  return tablePts + p.handCount * 3.1;
+  // Priemerná bodová hodnota náhodnej karty v balíčku: (32*2.5 + 8*4 + 4*2 + 4*5) / 48 ≈ 2.92
+  return tablePts + p.handCount * 2.92;
 }
 
 function findBestCraftOption(
@@ -509,7 +509,7 @@ function chooseMarketOrDeck(view: PlayerView, ctx: BotContext, rand: () => numbe
     return { type: 'DRAW_MARKET', cardId: bestCard.id };
   }
 
-  // Prah pre preferenciu otvorenej ponuky nad potiahnutím naslepo (~3.08 b. + utajenie)
+  // Prah pre preferenciu otvorenej ponuky nad potiahnutím naslepo (~2.92 b. + utajenie)
   const blindThreshold = ctx.bluff ? 5.1 : 4.15;
   if (bestCard && bestScore >= blindThreshold) {
     return { type: 'DRAW_MARKET', cardId: bestCard.id };
@@ -523,9 +523,10 @@ export function chooseBotAction(view: PlayerView, rand: () => number): Action {
   const opponents = view.players.filter((p) => p.alive && p.id !== me.id);
 
   if (opponents.length === 0) {
-    if (view.phase === 'overflow' && hand.length > 0) {
+    if (view.phase === 'discard') {
+      const excess = Math.max(0, hand.length - view.config.handLimit);
       const sorted = [...hand].sort((a, b) => cardPoints(a) - cardPoints(b));
-      return { type: 'LAY_DOWN', cardId: sorted[0].id };
+      return { type: 'DISCARD_EXCESS', cardIds: sorted.slice(0, excess).map((c) => c.id) };
     }
     return view.phase === 'draw' ? { type: 'DRAW_DECK' } : { type: 'END_TURN' };
   }
@@ -590,14 +591,18 @@ export function chooseBotAction(view: PlayerView, rand: () => number): Action {
 
   const craftPlan = evaluateHandCraftPlans(view, ctx);
 
-  // 1. Pretečenie limitu ruky – prioritne si necháva karty z cieľového receptu v ruke
-  if (view.phase === 'overflow') {
+  // 1. Pretečenie limitu ruky na konci ťahu – odhodí najmenej cenné karty, prioritne si necháva cieľový recept a vysoké body
+  if (view.phase === 'discard') {
+    const excess = Math.max(0, hand.length - view.config.handLimit);
     const sorted = [...hand].sort(
       (a, b) =>
         cardKeepPriority(a, craftPlan, view.deckCount) -
         cardKeepPriority(b, craftPlan, view.deckCount),
     );
-    return { type: 'LAY_DOWN', cardId: sorted[0].id };
+    return {
+      type: 'DISCARD_EXCESS',
+      cardIds: sorted.slice(0, excess).map((c) => c.id),
+    };
   }
 
   // 1b. Fáza dobratia: výber z otvorenej ponuky (Market) alebo ťah naslepo z balíčka
@@ -701,11 +706,11 @@ export function chooseBotAction(view: PlayerView, rand: () => number): Action {
 
   // 5. Kartové akcie (max 2 za ťah)
   if (view.turnState.cardActions < view.config.cardActionsPerTurn) {
-    // Rotation (zahraním stratí 4 body, hrá len ak sa to oplatí)
+    // Rotation (zahraním stratí body karty, hrá len ak sa to oplatí)
     const rot = hand.find((c) => c.kind === 'rotation');
     if (rot) {
       const oppPeeked = view.activity.sneakPeekers.some((id) => id !== me.id);
-      const safeToSpend = hasBarricade || myScore - 4 > minOppScore || view.deckCount >= 6;
+      const safeToSpend = hasBarricade || myScore - cardPoints(rot) > minOppScore || view.deckCount >= 6;
       if (
         (freshWindow === 'monster' && (likelyLowest || oppKickThreat)) ||
         (oppPeeked && oppKickThreat) ||
@@ -726,9 +731,9 @@ export function chooseBotAction(view: PlayerView, rand: () => number): Action {
       }
     }
 
-    // Spy (zahraním stratí 4 body – hrá len ak si to bodovo môže dovoliť)
+    // Spy (zahraním stratí 2 body – hrá len ak si to bodovo môže dovoliť)
     const spy = hand.find((c) => c.kind === 'spy');
-    if (spy && (view.deckCount >= 5 || hasBarricade) && myScore - 4 >= minOppScore - 1) {
+    if (spy && (view.deckCount >= 5 || hasBarricade) && myScore - cardPoints(spy) >= minOppScore - 1) {
       const unspied = opponents
         .filter((o) => o.handCount > 0)
         .sort((a, b) => {

@@ -34,7 +34,13 @@ import {
 } from './art';
 import { CardView } from './CardView';
 import { ItemBadge } from './ItemBadge';
-import { AxeChoiceModal, GameOverModal, KeyChoiceModal, NotebookModal } from './Modals';
+import {
+  AxeChoiceModal,
+  DiscardExcessModal,
+  GameOverModal,
+  KeyChoiceModal,
+  NotebookModal,
+} from './Modals';
 import { PeekOverlay } from './PeekOverlay';
 import { BOT_DELAY_MS, type UserSettings } from './settings';
 
@@ -113,6 +119,9 @@ export const GameScreen: React.FC<GameScreenProps> = ({
   const [errorToast, setErrorToast] = useState<string | null>(null);
   const [blindPeek, setBlindPeek] = useState<BlindPeekState | null>(null);
   const [blindTwitch, setBlindTwitch] = useState(false);
+  const [discardSelectedIds, setDiscardSelectedIds] = useState<string[]>([]);
+  const [discardMinimized, setDiscardMinimized] = useState(false);
+  const [discardSubmitting, setDiscardSubmitting] = useState(false);
 
   const aiRandRef = useRef<() => number>(makeRng(randomSeed()));
   const initialEvents = remoteView?.events ?? initialState?.events ?? [];
@@ -175,9 +184,11 @@ export const GameScreen: React.FC<GameScreenProps> = ({
   const isMyTurn =
     view.current === myId &&
     me.alive &&
-    (view.phase === 'draw' || view.phase === 'main' || view.phase === 'overflow');
+    (view.phase === 'draw' || view.phase === 'main' || view.phase === 'discard');
   const isDrawing = isMyTurn && view.phase === 'draw';
+  const isDiscarding = isMyTurn && view.phase === 'discard';
   const myHand = me.hand ?? [];
+  const excessHandCount = Math.max(0, myHand.length - view.config.handLimit);
   const myScore = sumPoints(me.table) + sumPoints(myHand);
 
   // Keď sa skončí náš ťah alebo zmení fáza, vyresetujeme lokálny rozpracovaný výber
@@ -187,9 +198,28 @@ export const GameScreen: React.FC<GameScreenProps> = ({
     }
   }, [isMyTurn, view.phase]);
 
+  // Synchronizácia výberu kariet pri vstupe/výstupe z fázy odhadzovania
+  useEffect(() => {
+    setDiscardSelectedIds([]);
+    setDiscardMinimized(false);
+    setDiscardSubmitting(false);
+  }, [isDiscarding, view.round, view.turn]);
+
+  // Ochrana pred neaktuálnymi ID kariet v ruke (napr. po reconnecte/syncu)
+  useEffect(() => {
+    if (!isDiscarding) return;
+    const validIds = new Set(myHand.map((c) => c.id));
+    setDiscardSelectedIds((prev) => {
+      const next = prev.filter((id) => validIds.has(id));
+      return next.length === prev.length ? prev : next;
+    });
+    setDiscardSubmitting(false);
+  }, [isDiscarding, myHand]);
+
   // Chyby vrátené autoritatívnym Hostom v online multiplayeri
   useEffect(() => {
     if (!multiplayer?.actionError) return;
+    setDiscardSubmitting(false);
     setErrorToast(multiplayer.actionError.message);
     const t = window.setTimeout(() => setErrorToast(null), 2800);
     return () => window.clearTimeout(t);
@@ -218,7 +248,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
       switch (ev.type) {
         case 'draw':
         case 'layDown':
-        case 'overflow':
+        case 'discardExcess':
           sound.playCard();
           break;
         case 'sneakPeek':
@@ -302,7 +332,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
     const timer = window.setTimeout(() => {
       setGame((prev) => {
         if (!prev) return prev;
-        if (prev.phase !== 'draw' && prev.phase !== 'main' && prev.phase !== 'overflow') return prev;
+        if (prev.phase !== 'draw' && prev.phase !== 'main' && prev.phase !== 'discard') return prev;
         if (prev.players[prev.current]?.isHuman) return prev;
         const botView = getPlayerView(prev, prev.current);
         const action = chooseBotAction(botView, aiRandRef.current);
@@ -331,12 +361,37 @@ export const GameScreen: React.FC<GameScreenProps> = ({
     if (!game) return;
     const err = canPerformAction(game, action);
     if (err) {
+      setDiscardSubmitting(false);
       setErrorToast(err);
       window.setTimeout(() => setErrorToast(null), 2600);
       return;
     }
     setMode({ kind: 'none' });
     setGame((prev) => (prev ? applyAction(prev, action) : prev));
+  }
+
+  function toggleDiscardCard(cardId: string) {
+    if (!isDiscarding || discardSubmitting) return;
+    sound.playClick();
+    setDiscardSelectedIds((prev) => {
+      if (prev.includes(cardId)) {
+        return prev.filter((id) => id !== cardId);
+      }
+      if (excessHandCount <= 1) {
+        return excessHandCount === 1 ? [cardId] : [];
+      }
+      if (prev.length >= excessHandCount) {
+        return prev;
+      }
+      return [...prev, cardId];
+    });
+  }
+
+  function confirmDiscardExcess() {
+    if (!isDiscarding || discardSubmitting) return;
+    if (discardSelectedIds.length !== excessHandCount) return;
+    setDiscardSubmitting(true);
+    dispatch({ type: 'DISCARD_EXCESS', cardIds: discardSelectedIds });
   }
 
   function toggleCraftCard(card: Card) {
@@ -363,8 +418,8 @@ export const GameScreen: React.FC<GameScreenProps> = ({
       return;
     }
 
-    if (view.phase === 'overflow') {
-      dispatch({ type: 'LAY_DOWN', cardId: card.id });
+    if (view.phase === 'discard') {
+      toggleDiscardCard(card.id);
       return;
     }
 
@@ -482,7 +537,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
   const currentActorName = view.players[view.current]?.name ?? '';
   const activePlayerOffline =
     Boolean(multiplayer) &&
-    (view.phase === 'draw' || view.phase === 'main' || view.phase === 'overflow') &&
+    (view.phase === 'draw' || view.phase === 'main' || view.phase === 'discard') &&
     multiplayer!.lobby.players.some(
       (lp) => lp.playerId === view.current && !lp.online,
     );
@@ -567,11 +622,15 @@ export const GameScreen: React.FC<GameScreenProps> = ({
               ? 'Vyhodnotenie noci'
               : view.phase === 'gameOver'
                 ? 'Koniec hry'
-                : isDrawing
-                  ? 'TVOJ ŤAH • DOBRATIE'
-                  : isMyTurn
-                    ? 'TVOJ ŤAH'
-                    : `Na ťahu: ${currentActorName}`}
+                : isDiscarding
+                  ? 'TVOJ ŤAH • ODHOĎ KARTY'
+                  : isDrawing
+                    ? 'TVOJ ŤAH • DOBRATIE'
+                    : isMyTurn
+                      ? 'TVOJ ŤAH'
+                      : view.phase === 'discard'
+                        ? `${currentActorName} odhadzuje...`
+                        : `Na ťahu: ${currentActorName}`}
           </span>
         </div>
         <div className="top-bar-right">
@@ -639,7 +698,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
           const isActive =
             view.current === opp.id &&
             opp.alive &&
-            (view.phase === 'draw' || view.phase === 'main' || view.phase === 'overflow');
+            (view.phase === 'draw' || view.phase === 'main' || view.phase === 'discard');
           const validTarget =
             isSelectingTarget &&
             opp.alive &&
@@ -1019,13 +1078,13 @@ export const GameScreen: React.FC<GameScreenProps> = ({
         )}
       </section>
 
-      {/* Kontextové lišty (dobratie / výber cieľa / výroba / Rotation / prebytok / chyba / multiplayer) */}
+      {/* Kontextové lišty (dobratie / výber cieľa / výroba / Rotation / odhodenie / chyba / multiplayer) */}
       {(multiplayer?.hostDisconnected ||
         (multiplayer?.role === 'host' && activePlayerOffline) ||
         errorToast ||
         isDrawing ||
         mode.kind !== 'none' ||
-        (isMyTurn && view.phase === 'overflow') ||
+        isDiscarding ||
         !me.alive) && (
         <div className="context-banner comic-box">
           {multiplayer?.hostDisconnected && (
@@ -1074,11 +1133,43 @@ export const GameScreen: React.FC<GameScreenProps> = ({
             </span>
           )}
 
-          {isMyTurn && view.phase === 'overflow' && (
-            <span className="txt-danger">
-              <strong>Limit ruky ({view.config.handLimit}):</strong> Máš {myHand.length} kariet –
-              klikni na kartu v ruke, ktorú chceš vyložiť na stôl.
-            </span>
+          {isDiscarding && (
+            <div className="context-row">
+              <span className="txt-danger">
+                <strong>Limit ruky ({view.config.handLimit}):</strong> Máš {myHand.length} kariet –
+                vyber <strong>{excessHandCount}</strong>{' '}
+                {excessHandCount === 1
+                  ? 'kartu'
+                  : excessHandCount >= 2 && excessHandCount <= 4
+                    ? 'karty'
+                    : 'kariet'}{' '}
+                na odhadzovací balíček (vybrané: {discardSelectedIds.length}/{excessHandCount}).
+              </span>
+              <div className="btn-group">
+                {discardMinimized && (
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={() => {
+                      sound.playClick();
+                      setDiscardMinimized(false);
+                    }}
+                  >
+                    🃏 Otvoriť výber ({discardSelectedIds.length}/{excessHandCount})
+                  </button>
+                )}
+                {discardMinimized && discardSelectedIds.length === excessHandCount && (
+                  <button
+                    type="button"
+                    className="btn btn-danger btn-sm"
+                    disabled={discardSubmitting}
+                    onClick={confirmDiscardExcess}
+                  >
+                    ✓ Potvrdiť odhodenie
+                  </button>
+                )}
+              </div>
+            </div>
           )}
 
           {mode.kind === 'confirmRotation' && (
@@ -1252,7 +1343,14 @@ export const GameScreen: React.FC<GameScreenProps> = ({
                 {view.turnState.cardActions}/{view.config.cardActionsPerTurn}
               </strong>
             </div>
-            <div className={`meter-chip ${myHand.length > view.config.handLimit ? 'meter-warn' : ''}`}>
+            <div
+              className={`meter-chip ${myHand.length > view.config.handLimit ? 'meter-warn' : ''}`}
+              title={
+                excessHandCount > 0
+                  ? `Počas ťahu môžeš držať nad limit – pri ukončení ťahu odhodíš ${excessHandCount}`
+                  : `Limit ruky na konci ťahu je ${view.config.handLimit} kariet`
+              }
+            >
               Ruka: <strong>{myHand.length}/{view.config.handLimit}</strong>
             </div>
           </div>
@@ -1291,11 +1389,29 @@ export const GameScreen: React.FC<GameScreenProps> = ({
 
             <button
               type="button"
-              className="btn btn-primary"
-              disabled={!isMyTurn || view.phase !== 'main'}
-              onClick={() => dispatch({ type: 'END_TURN' })}
+              className={`btn ${isDiscarding ? 'btn-danger' : 'btn-primary'}`}
+              disabled={!isMyTurn || (view.phase !== 'main' && view.phase !== 'discard')}
+              title={
+                isDiscarding
+                  ? 'Otvorí výber prebytočných kariet na odhodenie'
+                  : excessHandCount > 0
+                    ? `Ukončí ťah a otvorí výber ${excessHandCount} kariet na odhodenie do limitu ${view.config.handLimit}`
+                    : 'Ukončí tvoj ťah a posunie hru ďalšiemu hráčovi'
+              }
+              onClick={() => {
+                if (isDiscarding) {
+                  sound.playClick();
+                  setDiscardMinimized(false);
+                } else {
+                  dispatch({ type: 'END_TURN' });
+                }
+              }}
             >
-              Ukončiť ťah →
+              {isDiscarding
+                ? `Odhoď karty (${discardSelectedIds.length}/${excessHandCount})`
+                : excessHandCount > 0
+                  ? `Ukončiť ťah (−${excessHandCount})`
+                  : 'Ukončiť ťah →'}
             </button>
           </div>
         </div>
@@ -1329,8 +1445,8 @@ export const GameScreen: React.FC<GameScreenProps> = ({
                   ? '• najprv si dober 1 kartu z ponuky alebo balíčka'
                   : mode.kind === 'craft'
                     ? '• vyber 4 farebné karty / Universal do štvorice'
-                    : view.phase === 'overflow'
-                      ? '• klikni na kartu na vyloženie'
+                    : isDiscarding
+                      ? `• vyber ${excessHandCount} na odhodenie (${discardSelectedIds.length}/${excessHandCount})`
                       : isMyTurn
                         ? '• klikni pre vyloženie alebo zahranie'
                         : ''}
@@ -1342,6 +1458,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
               ) : (
                 myHand.map((c) => {
                   const selected =
+                    (isDiscarding && discardSelectedIds.includes(c.id)) ||
                     (mode.kind === 'craft' && mode.selectedIds.includes(c.id)) ||
                     (mode.kind === 'confirmRotation' && mode.cardId === c.id) ||
                     (mode.kind === 'targetSteal' && mode.cardId === c.id) ||
@@ -1350,7 +1467,12 @@ export const GameScreen: React.FC<GameScreenProps> = ({
                   const disabled =
                     !isMyTurn ||
                     view.phase === 'draw' ||
-                    (mode.kind === 'craft' && !isCraftableCard(c));
+                    (mode.kind === 'craft' && !isCraftableCard(c)) ||
+                    (isDiscarding &&
+                      (discardSubmitting ||
+                        (excessHandCount > 1 &&
+                          !discardSelectedIds.includes(c.id) &&
+                          discardSelectedIds.length >= excessHandCount)));
 
                   return (
                     <CardView
@@ -1358,16 +1480,18 @@ export const GameScreen: React.FC<GameScreenProps> = ({
                       card={c}
                       selected={selected}
                       highlight={
-                        (view.phase === 'overflow' && isMyTurn) ||
+                        isDiscarding ||
                         (mode.kind === 'craft' && isCraftableCard(c))
                       }
                       disabled={disabled}
                       badge={
-                        isMyTurn && view.phase === 'main' && mode.kind === 'none' && !isNumber(c) && c.kind !== 'universal'
-                          ? SPECIAL_NAME[c.kind] === 'Rotation'
-                            ? 'AKCIA'
-                            : 'CIEĽ'
-                          : undefined
+                        isDiscarding && discardSelectedIds.includes(c.id)
+                          ? 'ODHODIŤ'
+                          : isMyTurn && view.phase === 'main' && mode.kind === 'none' && !isNumber(c) && c.kind !== 'universal'
+                            ? SPECIAL_NAME[c.kind] === 'Rotation'
+                              ? 'AKCIA'
+                              : 'CIEĽ'
+                            : undefined
                       }
                       onClick={() => handleHandCardClick(c)}
                     />
@@ -1402,6 +1526,21 @@ export const GameScreen: React.FC<GameScreenProps> = ({
       </section>
 
       {/* Modály & Overlays */}
+      {isDiscarding && !discardMinimized && excessHandCount > 0 && (
+        <DiscardExcessModal
+          hand={myHand}
+          handLimit={view.config.handLimit}
+          selectedIds={discardSelectedIds}
+          submitting={discardSubmitting}
+          onToggleCard={toggleDiscardCard}
+          onConfirm={confirmDiscardExcess}
+          onMinimize={() => {
+            sound.playClick();
+            setDiscardMinimized(true);
+          }}
+        />
+      )}
+
       {showNotebook && (
         <NotebookModal
           knowledge={view.knowledge}
@@ -1471,6 +1610,8 @@ export const GameScreen: React.FC<GameScreenProps> = ({
         <PeekOverlay
           result={view.roundResult}
           players={view.players}
+          viewerId={myId}
+          maxSanity={view.config.maxSanity}
           isGameOver={view.phase === 'gameOver'}
           disableJumpscare={settings.disableJumpscare}
           continueLabel={

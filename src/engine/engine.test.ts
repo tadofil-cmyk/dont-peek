@@ -437,7 +437,8 @@ describe("Don't Peek – rules engine", () => {
     });
   });
 
-  it('Peek tie-breaker prefers higher sanity, Barricade passes to next lowest, hands carry over', () => {
+  it('Peek tie-breaker deals full damage simultaneously to all tied players, Barricade skips only barricaded player, hands carry over', () => {
+    // Scenár A: Hráč 0 a Hráč 1 sú na remíze 2 b., ale Hráč 1 má Barikádu -> Barikáda ochráni len Hráča 1, Hráč 0 schytá plnú stratu
     let s: GameState = drawDeckToMain(createGame({ playerCount: 3, seed: 5 }));
     s.deck = [];
     s.windowCard = 'empty';
@@ -461,7 +462,26 @@ describe("Don't Peek – rules engine", () => {
     expect(s.roundResult?.kind).toBe('peek');
     expect(s.roundResult?.barricaded).toEqual([1]);
     expect(s.roundResult?.victim).toBe(0);
+    expect(s.roundResult?.victims).toEqual([0]);
+    expect(s.roundResult?.triggeringScore).toBe(2);
     expect(s.players[0].sanity).toBe(5);
+    expect(s.players[1].sanity).toBe(7);
+    expect(s.roundResult?.playerSummaries).toHaveLength(3);
+    expect(s.roundResult?.playerSummaries[0]).toMatchObject({
+      playerId: 0,
+      score: 2,
+      damage: 1,
+      sanityBefore: 6,
+      sanityAfter: 5,
+      isVictim: true,
+    });
+    expect(s.roundResult?.playerSummaries[1]).toMatchObject({
+      playerId: 1,
+      score: 2,
+      damage: 0,
+      barricaded: true,
+      isVictim: false,
+    });
     // Karty v ruke zostali zachované
     expect(s.players[0].hand.map((c) => c.id)).toEqual(['h0']);
     expect(s.players[1].hand.map((c) => c.id)).toEqual(['h1']);
@@ -477,9 +497,113 @@ describe("Don't Peek – rules engine", () => {
     }
   });
 
-  it('hand limit overflow forces laying down cards without consuming cardActions', () => {
-    let s = drawDeckToMain(createGame({ playerCount: 3, seed: 19 }));
-    const p = s.players[s.current];
+  it('deals full simultaneous damage (NOT split) to all players tied for lowest score on Monster and Empty window', () => {
+    // 1. Príšera (−4 Sanity): 2 hráči remizujú na najnižšom skóre (3 b.) -> obaja dostanú plných −4 Sanity!
+    let sMonster = drawDeckToMain(createGame({ playerCount: 4, seed: 401 }));
+    sMonster.deck = [];
+    sMonster.windowCard = 'monster';
+
+    sMonster.players[0].hand = [cardN('m0', 'blue', 3)];
+    sMonster.players[0].table = [];
+    sMonster.players[0].sanity = 7;
+    sMonster.players[0].items = [];
+
+    sMonster.players[1].hand = [cardN('m1a', 'red', 1)];
+    sMonster.players[1].table = [cardN('m1b', 'green', 2)]; // 3 b. -> remíza!
+    sMonster.players[1].sanity = 5;
+    sMonster.players[1].items = [];
+
+    sMonster.players[2].hand = [cardN('m2', 'yellow', 4), cardN('m2b', 'blue', 4)]; // 8 b.
+    sMonster.players[2].table = [];
+    sMonster.players[2].sanity = 7;
+    sMonster.players[2].items = [];
+
+    sMonster.players[3].hand = [cardN('m3', 'red', 4)]; // 4 b.
+    sMonster.players[3].table = [];
+    sMonster.players[3].sanity = 7;
+    sMonster.players[3].items = [];
+
+    sMonster = applyAction(sMonster, { type: 'END_TURN' });
+    expect(sMonster.phase).toBe('roundEnd');
+    expect(sMonster.roundResult?.kind).toBe('peek');
+    expect(sMonster.roundResult?.triggeringScore).toBe(3);
+    expect(sMonster.roundResult?.victims).toEqual([0, 1]);
+    expect(sMonster.roundResult?.sanityLoss).toBe(4);
+    expect(sMonster.players[0].sanity).toBe(3); // 7 - 4 (plné poškodenie)
+    expect(sMonster.players[1].sanity).toBe(1); // 5 - 4 (plné poškodenie, nedelí sa!)
+    expect(sMonster.players[2].sanity).toBe(7);
+    expect(sMonster.players[3].sanity).toBe(7);
+
+    const summaries = sMonster.roundResult!.playerSummaries;
+    expect(summaries).toHaveLength(4);
+    expect(summaries[0]).toMatchObject({ playerId: 0, score: 3, damage: 4, sanityBefore: 7, sanityAfter: 3, isVictim: true });
+    expect(summaries[1]).toMatchObject({ playerId: 1, score: 3, damage: 4, sanityBefore: 5, sanityAfter: 1, isVictim: true });
+    expect(summaries[2]).toMatchObject({ playerId: 2, score: 8, damage: 0, isVictim: false });
+    expect(summaries[3]).toMatchObject({ playerId: 3, score: 4, damage: 0, isVictim: false });
+
+    // 2. Prázdne okno (−1 Sanity): 3 hráči na remíze, z toho 1 má Baterku -> 2 schytajú plných −1, 1 má 0 vďaka Baterke
+    let sEmpty = drawDeckToMain(createGame({ playerCount: 4, seed: 402 }));
+    sEmpty.deck = [];
+    sEmpty.windowCard = 'empty';
+    sEmpty.players[0].hand = [cardN('e0', 'blue', 2)];
+    sEmpty.players[0].table = [];
+    sEmpty.players[0].items = [{ id: 'fl0', type: 'flashlight' }];
+
+    sEmpty.players[1].hand = [{ id: 'sp1', kind: 'spy' }]; // Spy = 2 body! Remíza s hráčom 0 a 2
+    sEmpty.players[1].table = [];
+    sEmpty.players[1].items = [];
+
+    sEmpty.players[2].hand = [cardN('e2', 'red', 2)];
+    sEmpty.players[2].table = [];
+    sEmpty.players[2].items = [];
+
+    sEmpty.players[3].hand = [cardN('e3', 'green', 4)];
+    sEmpty.players[3].table = [];
+    sEmpty.players[3].items = [];
+
+    sEmpty = applyAction(sEmpty, { type: 'END_TURN' });
+    expect(sEmpty.roundResult?.victims).toEqual([0, 1, 2]);
+    expect(sEmpty.roundResult?.flashlightUsers).toEqual([0]);
+    expect(sEmpty.players[0].sanity).toBe(7); // Baterka zachránila
+    expect(sEmpty.players[1].sanity).toBe(6); // Plných -1
+    expect(sEmpty.players[2].sanity).toBe(6); // Plných -1
+    expect(sEmpty.players[3].sanity).toBe(7);
+
+    // 3. Ak jediný najnižší hráč má Barikádu a ďalší 2 sú v remíze -> obaja remizujúci schytajú plných −4 naraz (a môžu vypadnúť obaja)
+    let sCascade = drawDeckToMain(createGame({ playerCount: 3, seed: 403 }));
+    sCascade.deck = [];
+    sCascade.windowCard = 'monster';
+    sCascade.players[0].hand = [cardN('c0', 'blue', 1)];
+    sCascade.players[0].table = [];
+    sCascade.players[0].items = [{ id: 'bar0', type: 'barricade' }];
+    sCascade.players[0].sanity = 7;
+
+    sCascade.players[1].hand = [cardN('c1', 'red', 3)];
+    sCascade.players[1].table = [];
+    sCascade.players[1].items = [];
+    sCascade.players[1].sanity = 3; // vypadne (3 - 4 = 0)
+
+    sCascade.players[2].hand = [cardN('c2', 'green', 3)];
+    sCascade.players[2].table = [];
+    sCascade.players[2].items = [];
+    sCascade.players[2].sanity = 4; // tiež vypadne (4 - 4 = 0)
+
+    sCascade = applyAction(sCascade, { type: 'END_TURN' });
+    expect(sCascade.phase).toBe('gameOver');
+    expect(sCascade.winner).toBe(0);
+    expect(sCascade.roundResult?.barricaded).toEqual([0]);
+    expect(sCascade.roundResult?.victims).toEqual([1, 2]);
+    expect(sCascade.roundResult?.eliminated).toEqual([1, 2]);
+    expect(sCascade.players[1].alive).toBe(false);
+    expect(sCascade.players[2].alive).toBe(false);
+  });
+
+  it('allows holding > handLimit during turn, transitions to discard phase on END_TURN, and discards chosen excess cards to discard pile', () => {
+    let s = createGame({ playerCount: 3, seed: 19 });
+    const starterId = s.current;
+    const p = s.players[starterId];
+
+    // Simulácia: hráč začína novú noc so 6 kartami + dostal 2 = 8, potom doberie 1 = 9 kariet
     p.hand = [
       cardN('a1', 'blue', 1),
       cardN('a2', 'blue', 2),
@@ -490,15 +614,79 @@ describe("Don't Peek – rules engine", () => {
       cardN('a7', 'red', 3),
       cardN('a8', 'red', 4),
     ];
-    s.turnState.cardActions = 2; // už vyčerpané
-    s = applyAction(s, { type: 'END_TURN' });
-    expect(s.phase).toBe('overflow');
+    s = applyAction(s, { type: 'DRAW_DECK' });
+    expect(s.phase).toBe('main');
+    expect(s.players[starterId].hand.length).toBe(9);
 
-    s = applyAction(s, { type: 'LAY_DOWN', cardId: 'a7' });
-    expect(s.phase).toBe('overflow');
+    // Počas ťahu nie je blokovaný – smie voľne vykladať / hrať karty bez auto-discardu
     s = applyAction(s, { type: 'LAY_DOWN', cardId: 'a8' });
+    expect(s.phase).toBe('main');
+    expect(s.players[starterId].hand.length).toBe(8);
+    expect(s.players[starterId].table.map((c) => c.id)).toEqual(['a8']);
+
+    // Pokus ukončiť ťah s 8 kartami (limit 6) prejde do fázy 'discard' a NEPOSUNIE ťah
+    s.turnState.cardActions = 2; // aj pri vyčerpaných kartových akciách
+    s = applyAction(s, { type: 'END_TURN' });
+    expect(s.phase).toBe('discard');
+    expect(s.current).toBe(starterId);
+    expect(s.players[starterId].hand.length).toBe(8);
+
+    // Vo fáze 'discard' sú iné akcie aj nesprávny počet / duplicity / cudzie karty odmietnuté
+    expect(canPerformAction(s, { type: 'LAY_DOWN', cardId: 'a7' })).not.toBeNull();
+    expect(canPerformAction(s, { type: 'END_TURN' })).not.toBeNull();
+    expect(canPerformAction(s, { type: 'DISCARD_EXCESS', cardIds: ['a1'] })).not.toBeNull();
+    expect(canPerformAction(s, { type: 'DISCARD_EXCESS', cardIds: ['a1', 'a1'] })).not.toBeNull();
+    expect(canPerformAction(s, { type: 'DISCARD_EXCESS', cardIds: ['a1', 'a2', 'a3'] })).not.toBeNull();
+    expect(canPerformAction(s, { type: 'DISCARD_EXCESS', cardIds: ['a1', 'missing'] })).not.toBeNull();
+
+    // Potvrdenie presne (8 - 6 = 2) kariet pošle karty na odhadzovací balíček (nie na stôl) a posunie ťah
+    const discardBefore = s.discard.length;
+    s = applyAction(s, { type: 'DISCARD_EXCESS', cardIds: ['a5', 'a6'] });
     expect(s.phase).toBe('draw');
-    expect(s.players[p.id].hand.length).toBe(6);
+    expect(s.current).not.toBe(starterId);
+    expect(s.players[starterId].hand.length).toBe(6);
+    expect(s.players[starterId].table.map((c) => c.id)).toEqual(['a8']); // stôl ostal bez a5, a6
+    expect(s.discard.length).toBe(discardBefore + 2);
+    expect(s.discard.slice(-2).map((c) => c.id)).toEqual(['a5', 'a6']);
+    expect(s.events.some((e) => e.type === 'discardExcess' && e.player === starterId)).toBe(true);
+  });
+
+  it('requires discarding excess cards before resolving end-of-night Peek when deck is empty', () => {
+    let s = drawDeckToMain(createGame({ playerCount: 3, seed: 29 }));
+    const actor = s.current;
+    const other1 = (actor + 1) % 3;
+    const other2 = (actor + 2) % 3;
+
+    s.deck = [];
+    s.windowCard = 'empty';
+    // Actor má 7 kariet (súčet 14, ale po odhodení red 4 ostane 10 < other1(12) a other2(12))
+    s.players[actor].hand = [
+      cardN('x1', 'blue', 1),
+      cardN('x2', 'blue', 1),
+      cardN('x3', 'blue', 2),
+      cardN('x4', 'blue', 2),
+      cardN('x5', 'blue', 2),
+      cardN('x6', 'blue', 2),
+      cardN('x7', 'red', 4),
+    ];
+    s.players[actor].table = [];
+    s.players[other1].hand = [cardN('o1', 'green', 4), cardN('o2', 'green', 4), cardN('o3', 'yellow', 4)];
+    s.players[other1].table = [];
+    s.players[other2].hand = [cardN('p1', 'red', 4), cardN('p2', 'red', 4), cardN('p3', 'yellow', 4)];
+    s.players[other2].table = [];
+
+    // END_TURN najprv vyžiada odhodenie prebytku, ešte nevyhodnotí Peek
+    s = applyAction(s, { type: 'END_TURN' });
+    expect(s.phase).toBe('discard');
+    expect(s.roundResult).toBeNull();
+
+    // Po odhodení x7 (4 b.) sa hneď vyhodnotí Peek s 6 kartami v ruke (10 b.)
+    s = applyAction(s, { type: 'DISCARD_EXCESS', cardIds: ['x7'] });
+    expect(s.phase).toBe('roundEnd');
+    expect(s.players[actor].hand.length).toBe(6);
+    expect(s.discard.some((c) => c.id === 'x7')).toBe(true);
+    expect(s.roundResult?.kind).toBe('peek');
+    expect(s.roundResult?.victim).toBe(actor);
   });
 
   it('PlayerView hides opponent hands and private logs, but exposes Market', () => {
@@ -519,12 +707,12 @@ describe("Don't Peek – rules engine", () => {
     expect(vOther.log.some((l) => l.text.includes('Tajne si videl'))).toBe(false);
   });
 
-  it('no card has 0 points: special cards score 4 and Universal scores 5', () => {
+  it('no card has 0 points: Spy scores 2, Rotation/Steal score 4, and Universal scores 5', () => {
     const deck = createDeck();
     expect(deck.every((c) => cardPoints(c) > 0)).toBe(true);
     expect(cardPoints({ id: 'r', kind: 'rotation' })).toBe(4);
     expect(cardPoints({ id: 'st', kind: 'steal' })).toBe(4);
-    expect(cardPoints({ id: 'sp', kind: 'spy' })).toBe(4);
+    expect(cardPoints({ id: 'sp', kind: 'spy' })).toBe(2);
     expect(cardPoints({ id: 'u', kind: 'universal' })).toBe(5);
 
     // Špeciálne karty a Universal sa počítajú do skóre pri Peeku (stôl + ruka)
@@ -534,14 +722,16 @@ describe("Don't Peek – rules engine", () => {
     s.players[0].hand = [{ id: 'u1', kind: 'universal' }]; // 5 bodov
     s.players[0].table = [];
     s.players[1].hand = [];
-    s.players[1].table = [{ id: 'sp1', kind: 'spy' }]; // 4 body
-    s.players[2].hand = [cardN('c1', 'blue', 3)]; // 3 body -> najnižší!
+    s.players[1].table = [{ id: 'sp1', kind: 'spy' }]; // 2 body -> najnižší!
+    s.players[2].hand = [cardN('c1', 'blue', 3)]; // 3 body
     s.players[2].table = [];
     expect(sumPoints(s.players[0].hand)).toBe(5);
-    expect(sumPoints(s.players[1].table)).toBe(4);
+    expect(sumPoints(s.players[1].table)).toBe(2);
 
     s = applyAction(s, { type: 'END_TURN' });
-    expect(s.roundResult?.victim).toBe(2);
+    expect(s.roundResult?.victim).toBe(1);
+    expect(s.roundResult?.victims).toEqual([1]);
+    expect(s.roundResult?.triggeringScore).toBe(2);
   });
 
   it('shared item supply removes crafted item from board and resets on next round', () => {
@@ -622,8 +812,19 @@ describe("Don't Peek – rules engine", () => {
     expect(s.players[s.current].table.map((c) => c.id)).toEqual(['t1']);
   });
 
-  it('rejects special cards (Rotation, Spy, Steal Blind) in all recipes including Key with 4-point specials', () => {
-    // Rotation, Spy a Steal Blind majú hodnotu 4 body, ale pre Kľúč neplatia ako číslo 4
+  it('rejects special cards (Rotation, Spy, Steal Blind) in all recipes including Key with matching point values', () => {
+    // Rotation a Steal Blind majú 4 body a Spy má 2 body, ale pre Kľúč neplatia ako čísla 4 ani 2
+    expect(
+      validRecipes(
+        [
+          cardN('n1', 'blue', 2),
+          cardN('n2', 'red', 2),
+          cardN('n3', 'green', 2),
+          { id: 'spy', kind: 'spy' },
+        ],
+        2,
+      ),
+    ).toEqual([]);
     expect(
       validRecipes(
         [
@@ -709,10 +910,10 @@ describe("Don't Peek – rules engine", () => {
       }
     }
 
-    // 3. Pri pretečení limitu ruky (overflow) bot nevyhodí nízke žlté karty z 3/4 receptu na Barikádu
+    // 3. Pri pretečení limitu ruky (discard) bot nevyhodí nízke žlté karty z 3/4 receptu na Barikádu
     const sOver = drawDeckToMain(createGame({ playerCount: 4, seed: 83, allBots: true }));
     const bot3 = sOver.players[sOver.current];
-    sOver.phase = 'overflow';
+    sOver.phase = 'discard';
     bot3.hand = [
       cardN('y1', 'yellow', 1),
       cardN('y2', 'yellow', 2),
@@ -723,6 +924,6 @@ describe("Don't Peek – rules engine", () => {
       { id: 'sp1', kind: 'spy' },
     ];
     const actOver = chooseBotAction(getPlayerView(sOver, bot3.id), makeRng(17));
-    expect(actOver).toEqual({ type: 'LAY_DOWN', cardId: 'b2' });
+    expect(actOver).toEqual({ type: 'DISCARD_EXCESS', cardIds: ['b2'] });
   });
 });

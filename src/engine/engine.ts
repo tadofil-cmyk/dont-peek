@@ -19,6 +19,7 @@ import type {
   Knowledge,
   LogKind,
   Player,
+  RoundPlayerSummary,
   Visibility,
   WindowCard,
 } from './types';
@@ -86,7 +87,7 @@ function cloneState(state: GameState): GameState {
       sneakPeekers: state.activity.sneakPeekers.slice(),
       keyUsers: state.activity.keyUsers.slice(),
     },
-    roundResult: state.roundResult ? { ...state.roundResult } : null,
+    roundResult: state.roundResult ? structuredClone(state.roundResult) : null,
     log: state.log.slice(),
     events: state.events.slice(),
   };
@@ -367,102 +368,201 @@ function finishRound(s: GameState): void {
   }
 }
 
+function buildRoundPlayerSummaries(
+  s: GameState,
+  info: {
+    aliveBefore: Set<number>;
+    scoresBefore: Map<number, number>;
+    sanityBefore: Map<number, number>;
+    victims: Set<number>;
+    barricaded: Set<number>;
+    flashlightUsers: Set<number>;
+    damageByPlayer: Map<number, number>;
+    eliminated: Set<number>;
+  },
+): RoundPlayerSummary[] {
+  return s.players.map((p) => {
+    const wasAlive = info.aliveBefore.has(p.id);
+    return {
+      playerId: p.id,
+      name: p.name,
+      wasAlive,
+      score: info.scoresBefore.get(p.id) ?? 0,
+      sanityBefore: info.sanityBefore.get(p.id) ?? p.sanity,
+      sanityAfter: p.sanity,
+      damage: info.damageByPlayer.get(p.id) ?? 0,
+      isVictim: info.victims.has(p.id),
+      barricaded: info.barricaded.has(p.id),
+      flashlightUsed: info.flashlightUsers.has(p.id),
+      eliminated: info.eliminated.has(p.id),
+    };
+  });
+}
+
 function resolvePeek(s: GameState): void {
-  const rand = randOf(s);
   const windowCard = s.windowCard!;
 
-  // Zoradíme kandidátov: najnižšie skóre, pri remíze vyššia Sanity, pri remíze náhoda
-  const candidates = alivePlayers(s).map((p) => ({
-    player: p,
-    score: sumPoints(p.table) + sumPoints(p.hand),
-    tie: rand(),
-  }));
-  candidates.sort((a, b) => {
-    if (a.score !== b.score) return a.score - b.score;
-    if (a.player.sanity !== b.player.sanity) return b.player.sanity - a.player.sanity;
-    return a.tie - b.tie;
-  });
+  const aliveBefore = new Set<number>();
+  const scoresBefore = new Map<number, number>();
+  const sanityBefore = new Map<number, number>();
+  for (const p of s.players) {
+    sanityBefore.set(p.id, p.sanity);
+    if (p.alive) {
+      aliveBefore.add(p.id);
+      scoresBefore.set(p.id, sumPoints(p.table) + sumPoints(p.hand));
+    } else {
+      scoresBefore.set(p.id, 0);
+    }
+  }
+
+  // Zoskupíme žijúcich hráčov podľa skóre od najnižšieho po najvyššie.
+  // Pri remíze na spúšťacom (najnižšom nebarikádovanom) skóre dostávajú VŠETCI remizujúci
+  // plné poškodenie súčasne (poškodenie sa nedelí).
+  const alive = alivePlayers(s);
+  const distinctScores = Array.from(
+    new Set(alive.map((p) => scoresBefore.get(p.id)!)),
+  ).sort((a, b) => a - b);
 
   const barricaded: number[] = [];
-  let victim: Player | null = null;
-  for (const c of candidates) {
-    if (consumeItem(c.player, 'barricade')) {
-      barricaded.push(c.player.id);
-      pushLog(s, `${c.player.name} sa schoval za Barikádu a vyhol sa oknu!`, 'good');
-    } else {
-      victim = c.player;
+  let victims: Player[] = [];
+  let triggeringScore: number | null = null;
+
+  for (const score of distinctScores) {
+    const tiedAtScore = alive.filter((p) => scoresBefore.get(p.id) === score);
+    const unbarricaded: Player[] = [];
+    for (const p of tiedAtScore) {
+      if (consumeItem(p, 'barricade')) {
+        barricaded.push(p.id);
+        pushLog(s, `${p.name} sa schoval za Barikádu a vyhol sa oknu!`, 'good');
+      } else {
+        unbarricaded.push(p);
+      }
+    }
+    if (unbarricaded.length > 0) {
+      victims = unbarricaded;
+      triggeringScore = score;
       break;
     }
   }
 
-  if (!victim) {
+  if (victims.length === 0) {
     pushLog(
       s,
       `Všetci sa zabarikádovali! Nikto sa nepozrel. Za oknom bolo: ${WINDOW_NAME[windowCard]}.`,
       'round',
     );
+    const playerSummaries = buildRoundPlayerSummaries(s, {
+      aliveBefore,
+      scoresBefore,
+      sanityBefore,
+      victims: new Set(),
+      barricaded: new Set(barricaded),
+      flashlightUsers: new Set(),
+      damageByPlayer: new Map(),
+      eliminated: new Set(),
+    });
     s.roundResult = {
       kind: 'nobody',
       round: s.round,
       victim: null,
+      victims: [],
+      triggeringScore: null,
       kicker: null,
       window: windowCard,
       sanityLoss: 0,
       flashlightUsed: false,
+      flashlightUsers: [],
       barricaded,
       eliminated: [],
+      playerSummaries,
     };
     finishRound(s);
     return;
   }
 
-  let sanityLoss = 0;
-  let flashlightUsed = false;
-  if (windowCard === 'empty') {
-    if (consumeItem(victim, 'flashlight')) {
-      flashlightUsed = true;
-      sanityLoss = 0;
-    } else {
-      sanityLoss = s.config.peekEmptyLoss;
-    }
-  } else {
-    sanityLoss = s.config.peekMonsterLoss;
+  if (victims.length > 1) {
+    const names = victims.map((v) => v.name).join(', ');
+    pushLog(
+      s,
+      `Remíza na najnižšom skóre (${triggeringScore} b.): ${names} – všetci idú k oknu naraz!`,
+      'round',
+    );
   }
 
+  const flashlightUsers: number[] = [];
+  const damageByPlayer = new Map<number, number>();
   const eliminated: number[] = [];
-  const died = applySanityLoss(s, victim, sanityLoss);
-  if (died) eliminated.push(victim.id);
+  let maxSanityLoss = 0;
 
-  if (windowCard === 'monster') {
-    pushLog(
-      s,
-      `${victim.name} odhrnul žalúzie a uvidel PRÍŠERU! (−${sanityLoss} Sanity)`,
-      'danger',
-    );
-  } else if (flashlightUsed) {
-    pushLog(
-      s,
-      `${victim.name} zasvietil Baterkou do prázdnej ulice. Žiadna strata Sanity!`,
-      'good',
-    );
-  } else {
-    pushLog(
-      s,
-      `${victim.name} sa pozrel von – ulica je prázdna, ale strach ho stál −${sanityLoss} Sanity.`,
-      'info',
-    );
+  // Všetci remizujúci hráči utŕžia plné poškodenie súčasne (bez delenia)
+  for (const victim of victims) {
+    let loss = 0;
+    let usedFlashlight = false;
+    if (windowCard === 'empty') {
+      if (consumeItem(victim, 'flashlight')) {
+        usedFlashlight = true;
+        flashlightUsers.push(victim.id);
+        loss = 0;
+      } else {
+        loss = s.config.peekEmptyLoss;
+      }
+    } else {
+      loss = s.config.peekMonsterLoss;
+    }
+
+    damageByPlayer.set(victim.id, loss);
+    if (loss > maxSanityLoss) maxSanityLoss = loss;
+
+    const died = applySanityLoss(s, victim, loss);
+    if (died) eliminated.push(victim.id);
+
+    if (windowCard === 'monster') {
+      pushLog(
+        s,
+        `${victim.name} odhrnul žalúzie a uvidel PRÍŠERU! (−${loss} Sanity)`,
+        'danger',
+      );
+    } else if (usedFlashlight) {
+      pushLog(
+        s,
+        `${victim.name} zasvietil Baterkou do prázdnej ulice. Žiadna strata Sanity!`,
+        'good',
+      );
+    } else {
+      pushLog(
+        s,
+        `${victim.name} sa pozrel von – ulica je prázdna, ale strach ho stál −${loss} Sanity.`,
+        'info',
+      );
+    }
   }
+
+  const victimIds = victims.map((v) => v.id);
+  const playerSummaries = buildRoundPlayerSummaries(s, {
+    aliveBefore,
+    scoresBefore,
+    sanityBefore,
+    victims: new Set(victimIds),
+    barricaded: new Set(barricaded),
+    flashlightUsers: new Set(flashlightUsers),
+    damageByPlayer,
+    eliminated: new Set(eliminated),
+  });
 
   s.roundResult = {
     kind: 'peek',
     round: s.round,
-    victim: victim.id,
+    victim: victimIds[0] ?? null,
+    victims: victimIds,
+    triggeringScore,
     kicker: null,
     window: windowCard,
-    sanityLoss,
-    flashlightUsed,
+    sanityLoss: maxSanityLoss,
+    flashlightUsed: flashlightUsers.length > 0,
+    flashlightUsers,
     barricaded,
     eliminated,
+    playerSummaries,
   };
   finishRound(s);
 }
@@ -553,11 +653,31 @@ export function canPerformAction(state: GameState, action: Action): string | nul
     return 'Najprv si musíš dobrať 1 kartu z otvorenej ponuky alebo naslepo z balíčka.';
   }
 
-  if (state.phase === 'overflow') {
-    if (action.type !== 'LAY_DOWN') {
-      return `Máš v ruke viac ako ${state.config.handLimit} kariet – musíš prebytok vyložiť na stôl.`;
+  if (state.phase === 'discard') {
+    const required = Math.max(0, player.hand.length - state.config.handLimit);
+    if (action.type !== 'DISCARD_EXCESS') {
+      return `Máš v ruke viac ako ${state.config.handLimit} kariet – vyber ${required} ${
+        required === 1 ? 'kartu' : required >= 2 && required <= 4 ? 'karty' : 'kariet'
+      } na odhodenie.`;
     }
-    return player.hand.some((c) => c.id === action.cardId) ? null : 'Karta nie je v ruke.';
+    if (!Array.isArray(action.cardIds)) {
+      return 'Neplatný zoznam kariet na odhodenie.';
+    }
+    const unique = new Set(action.cardIds);
+    if (unique.size !== action.cardIds.length) {
+      return 'Vybrané karty na odhodenie sa nesmú opakovať.';
+    }
+    if (unique.size !== required) {
+      return `Musíš vybrať presne ${required} ${
+        required === 1 ? 'kartu' : required >= 2 && required <= 4 ? 'karty' : 'kariet'
+      } na odhodenie.`;
+    }
+    for (const id of unique) {
+      if (!player.hand.some((c) => c.id === id)) {
+        return 'Jedna z vybraných kariet nie je v tvojej ruke.';
+      }
+    }
+    return null;
   }
 
   if (state.phase !== 'main') return 'Teraz sa táto akcia nedá vykonať.';
@@ -637,6 +757,8 @@ export function canPerformAction(state: GameState, action: Action): string | nul
     }
     case 'END_TURN':
       return null;
+    case 'DISCARD_EXCESS':
+      return 'Teraz nemusíš odhadzovať prebytočné karty.';
   }
 }
 
@@ -679,12 +801,34 @@ export function applyAction(state: GameState, action: Action): GameState {
     }
   }
 
-  if (s.phase === 'overflow' && action.type === 'LAY_DOWN') {
-    const idx = player.hand.findIndex((c) => c.id === action.cardId);
-    const [card] = player.hand.splice(idx, 1);
-    player.table.push(card);
-    pushLog(s, `${player.name} vyložil prebytočnú kartu (${cardLabel(card)}).`, 'info');
-    pushEvent(s, { type: 'overflow', player: player.id }, 'all');
+  if (s.phase === 'discard' && action.type === 'DISCARD_EXCESS') {
+    const idSet = new Set(action.cardIds);
+    const removedById = new Map<string, Card>();
+    player.hand = player.hand.filter((c) => {
+      if (idSet.has(c.id)) {
+        removedById.set(c.id, c);
+        return false;
+      }
+      return true;
+    });
+    const discarded = action.cardIds
+      .map((id) => removedById.get(id))
+      .filter((c): c is Card => Boolean(c));
+    s.discard.push(...discarded);
+
+    if (discarded.length > 0) {
+      const count = discarded.length;
+      const word =
+        count === 1 ? 'prebytočnú kartu' : count >= 2 && count <= 4 ? 'prebytočné karty' : 'prebytočných kariet';
+      pushLog(
+        s,
+        `${player.name} odhodil ${count} ${word} (${discarded.map(cardLabel).join(', ')}).`,
+        'info',
+        'all',
+      );
+      pushEvent(s, { type: 'discardExcess', player: player.id, cards: discarded }, 'all');
+    }
+
     if (player.hand.length <= s.config.handLimit) {
       advanceAfterTurn(s);
     }
@@ -694,6 +838,7 @@ export function applyAction(state: GameState, action: Action): GameState {
   switch (action.type) {
     case 'DRAW_DECK':
     case 'DRAW_MARKET':
+    case 'DISCARD_EXCESS':
       return s;
     case 'LAY_DOWN': {
       const idx = player.hand.findIndex((c) => c.id === action.cardId);
@@ -863,6 +1008,19 @@ export function applyAction(state: GameState, action: Action): GameState {
 
       // Dvere sú odomknuté -> Kick Out a okamžitý koniec kola
       const windowCard = s.windowCard!;
+      const aliveBefore = new Set<number>();
+      const scoresBefore = new Map<number, number>();
+      const sanityBefore = new Map<number, number>();
+      for (const p of s.players) {
+        sanityBefore.set(p.id, p.sanity);
+        if (p.alive) {
+          aliveBefore.add(p.id);
+          scoresBefore.set(p.id, sumPoints(p.table) + sumPoints(p.hand));
+        } else {
+          scoresBefore.set(p.id, 0);
+        }
+      }
+
       let sanityLoss = 0;
       let flashlightUsed = false;
       if (windowCard === 'empty') {
@@ -900,16 +1058,33 @@ export function applyAction(state: GameState, action: Action): GameState {
         );
       }
 
+      const damageByPlayer = new Map<number, number>([[target.id, sanityLoss]]);
+      const flashlightUsers = flashlightUsed ? [target.id] : [];
+      const playerSummaries = buildRoundPlayerSummaries(s, {
+        aliveBefore,
+        scoresBefore,
+        sanityBefore,
+        victims: new Set([target.id]),
+        barricaded: new Set(),
+        flashlightUsers: new Set(flashlightUsers),
+        damageByPlayer,
+        eliminated: new Set(eliminated),
+      });
+
       s.roundResult = {
         kind: 'kick',
         round: s.round,
         victim: target.id,
+        victims: [target.id],
+        triggeringScore: null,
         kicker: player.id,
         window: windowCard,
         sanityLoss,
         flashlightUsed,
+        flashlightUsers,
         barricaded: [],
         eliminated,
+        playerSummaries,
       };
       finishRound(s);
       return s;
@@ -959,11 +1134,15 @@ export function applyAction(state: GameState, action: Action): GameState {
 
     case 'END_TURN': {
       if (player.hand.length > s.config.handLimit) {
-        s.phase = 'overflow';
+        s.phase = 'discard';
+        const excess = player.hand.length - s.config.handLimit;
+        const word =
+          excess === 1 ? 'kartu' : excess >= 2 && excess <= 4 ? 'karty' : 'kariet';
         pushLog(
           s,
-          `${player.name} má v ruke ${player.hand.length} kariet – musí vyložiť prebytok do limitu ${s.config.handLimit}.`,
+          `${player.name} má v ruke ${player.hand.length} kariet – musí odhodiť ${excess} ${word} do limitu ${s.config.handLimit}.`,
           'info',
+          'all',
         );
         return s;
       }

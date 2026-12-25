@@ -19,7 +19,7 @@ export const SPECIAL_NAME: Record<SpecialKind, string> = {
 export const SPECIAL_POINTS: Record<SpecialKind, number> = {
   rotation: 4,
   steal: 4,
-  spy: 4,
+  spy: 2,
   universal: 5,
 };
 
@@ -29,7 +29,7 @@ export const SPECIAL_DESC: Record<SpecialKind, string> = {
   steal:
     '4 body. Zahraj efekt (odhodí sa): ukradni 1 náhodnú kartu z ruky súpera – alebo vylož na stôl pre isté 4 body. Nedá sa použiť v žiadnom recepte.',
   spy:
-    '4 body. Zahraj efekt (odhodí sa): tajne si pozri celú ruku súpera – alebo vylož na stôl pre isté 4 body. Nedá sa použiť v žiadnom recepte.',
+    '2 body. Zahraj efekt (odhodí sa): tajne si pozri celú ruku súpera – alebo vylož na stôl pre isté 2 body. Nedá sa použiť v žiadnom recepte.',
   universal:
     '5 bodov (najvyššia karta v hre). Žolík pri výrobe predmetu (max 2 v štvorici), len kým je v tajnej ruke – po vyložení na stôl sa už na výrobu nedá použiť.',
 };
@@ -123,7 +123,7 @@ export function cardLabel(card: Card): string {
 
 /**
  * Ktoré predmety sa dajú vyrobiť z presne týchto 4 kariet.
- * Špeciálne karty (Rotation, Steal Blind, Spy) sa do žiadneho receptu nepočítajú (ani ako číslo 4 pre Kľúč).
+ * Špeciálne karty (Rotation, Steal Blind, Spy) sa do žiadneho receptu nepočítajú (ani ako čísla pre Kľúč).
  */
 export function validRecipes(cards: Card[], maxUniversals: number): ItemType[] {
   if (cards.length !== 4) return [];

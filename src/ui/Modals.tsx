@@ -7,9 +7,10 @@ import {
   SPECIAL_DESC,
   SPECIAL_NAME,
   SPECIAL_POINTS,
+  sumPoints,
   WINDOW_NAME,
 } from '../engine/cards';
-import type { ItemType, Knowledge, RoundActivity, SpecialKind } from '../engine/types';
+import type { Card, ItemType, Knowledge, RoundActivity, SpecialKind } from '../engine/types';
 import type { PublicPlayerView } from '../engine/view';
 import { DoorIcon, MonsterThumb, PortraitIcon } from './art';
 import { CardView } from './CardView';
@@ -62,7 +63,9 @@ export const RulesModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                 Nepočíta sa do limitu 2 kariet.
               </li>
               <li>
-                <strong>Limit ruky je 6 kariet:</strong> ak máš na konci ťahu viac, prebytok musíš vyložiť na stôl.
+                <strong>Limit ruky je 6 kariet:</strong> počas ťahu môžeš držať aj viac kariet a
+                voľne hrať. Ak máš pri ukončení ťahu v ruke viac ako 6 kariet, vyberieš prebytočné
+                karty a pošleš ich na odhadzovací balíček.
               </li>
             </ul>
           </section>
@@ -71,7 +74,7 @@ export const RulesModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
             <h3>Koniec noci a tresty</h3>
             <ul>
               <li>
-                <strong>Doťahaný balíček → Peek:</strong> ide hráč s najnižším súčtom bodov <strong>všetkých kariet</strong> (stôl + tajná ruka; žiadna karta nemá 0 bodov). Pri remíze ide ten s <strong>vyššou Sanity</strong>. Prázdne okno = <strong>−1 Sanity</strong> (Baterka = 0), Príšera = <strong>−4 Sanity</strong>.
+                <strong>Doťahaný balíček → Peek:</strong> ide hráč s najnižším súčtom bodov <strong>všetkých kariet</strong> (stôl + tajná ruka; žiadna karta nemá 0 bodov). Pri remíze na najnižšom skóre idú k oknu <strong>všetci remizujúci naraz</strong> a každý dostane <strong>plný trest</strong> (poškodenie sa nedelí). Prázdne okno = <strong>−1 Sanity</strong> (Baterka = 0), Príšera = <strong>−4 Sanity</strong>.
               </li>
               <li>
                 <strong>Topánka (Kick Out):</strong> dvere sú na začiatku noci vždy <strong>zamknuté</strong>, preto Topánka nefunguje, kým ich niekto Kľúčom neodomkne (nový stav po Kľúči zostáva tajný). Pri odomknutých dverách okamžite vyhodnotí okno na vykopnutom a noc končí bez Peeku. Prázdno = <strong>−2 Sanity</strong> (Baterka = 0), Príšera = <strong>−4 Sanity</strong>.
@@ -108,11 +111,11 @@ export const RulesModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
           </section>
 
           <section>
-            <h3>Špeciálne karty (4–5 bodov – žiadna nula!)</h3>
+            <h3>Špeciálne karty (2–5 bodov – žiadna nula!)</h3>
             <p className="muted" style={{ marginTop: 0, marginBottom: 8 }}>
               Vyber si: zahraj kartu pre jej silný efekt (odhodí sa), alebo si ju nechaj v ruke / vylož
-              na stôl pre vysoké a bezpečné body. Špeciálne karty Rotation, Steal Blind a Spy sa
-              nedajú použiť v žiadnom recepte (ani ako číslo 4 pre Kľúč); Universal funguje ako žolík
+              na stôl pre bezpečné body. Špeciálne karty Rotation, Steal Blind a Spy sa
+              nedajú použiť v žiadnom recepte (ani ako čísla pre Kľúč); Universal funguje ako žolík
               len z tajnej ruky.
             </p>
             <div className="rules-grid">
@@ -396,6 +399,126 @@ export const AxeChoiceModal: React.FC<{
   );
 };
 
+function discardCardsWord(n: number): string {
+  if (n === 1) return 'kartu';
+  if (n >= 2 && n <= 4) return 'karty';
+  return 'kariet';
+}
+
+export const DiscardExcessModal: React.FC<{
+  hand: Card[];
+  handLimit: number;
+  selectedIds: string[];
+  submitting?: boolean;
+  onToggleCard: (cardId: string) => void;
+  onConfirm: () => void;
+  onMinimize: () => void;
+}> = ({
+  hand,
+  handLimit,
+  selectedIds,
+  submitting = false,
+  onToggleCard,
+  onConfirm,
+  onMinimize,
+}) => {
+  const requiredCount = Math.max(0, hand.length - handLimit);
+  const selectedSet = new Set(selectedIds);
+  const remainingToPick = Math.max(0, requiredCount - selectedIds.length);
+  const isReady = selectedIds.length === requiredCount && requiredCount > 0 && !submitting;
+  const keptCards = hand.filter((c) => !selectedSet.has(c.id));
+  const discardedCards = hand.filter((c) => selectedSet.has(c.id));
+  const keptPoints = sumPoints(keptCards);
+  const discardedPoints = sumPoints(discardedCards);
+
+  return (
+    <div className="modal-backdrop discard-modal-backdrop" role="dialog" aria-modal="true" aria-label="Odhodenie prebytočných kariet">
+      <div className="modal-box comic-box discard-modal" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-header discard-modal-header">
+          <h2>🃏 ODHOĎ PREBYTOK</h2>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            disabled={submitting}
+            onClick={onMinimize}
+            title="Dočasne skryť okno a pozrieť sa na stôl"
+          >
+            👁 Pozrieť stôl
+          </button>
+        </div>
+
+        <p className="discard-modal-lead">
+          V ruke máš <strong>{hand.length}</strong> kariet (limit na konci ťahu je{' '}
+          <strong>{handLimit}</strong>). Vyber presne{' '}
+          <strong>
+            {requiredCount} {discardCardsWord(requiredCount)}
+          </strong>{' '}
+          na odhadzovací balíček.
+        </p>
+
+        <div className="discard-stats-bar">
+          <span
+            className={`discard-stat-pill ${
+              selectedIds.length === requiredCount ? 'discard-pill-ready' : 'discard-pill-warn'
+            }`}
+          >
+            Vybrané: <strong>{selectedIds.length} / {requiredCount}</strong>
+          </span>
+          <span className="discard-stat-pill">
+            Zostane v ruke: <strong>{keptCards.length} / {handLimit}</strong>
+          </span>
+          <span className="discard-stat-pill">
+            Body v ruke: <strong>{keptPoints} b.</strong>
+            {discardedPoints > 0 && <span className="txt-danger"> (−{discardedPoints})</span>}
+          </span>
+        </div>
+
+        <div className="discard-cards-scroll">
+          <div className="discard-cards-grid">
+            {hand.map((card) => {
+              const isSelected = selectedSet.has(card.id);
+              const isLockedOut =
+                requiredCount > 1 && !isSelected && selectedIds.length >= requiredCount;
+              return (
+                <div
+                  key={card.id}
+                  className={`discard-card-slot ${
+                    isSelected ? 'discard-card-selected' : isLockedOut ? 'discard-card-dimmed' : ''
+                  }`}
+                >
+                  <CardView
+                    card={card}
+                    selected={isSelected}
+                    highlight={isSelected}
+                    disabled={submitting || isLockedOut}
+                    badge={isSelected ? 'ODHODIŤ' : undefined}
+                    onClick={() => onToggleCard(card.id)}
+                  />
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="discard-modal-footer">
+          <button
+            type="button"
+            className={`btn btn-lg discard-confirm-btn ${isReady ? 'btn-danger' : 'btn-secondary'}`}
+            disabled={!isReady}
+            onClick={onConfirm}
+          >
+            {submitting
+              ? 'Odosielam...'
+              : remainingToPick > 0
+                ? `Vyber ešte ${remainingToPick} ${discardCardsWord(remainingToPick)}`
+                : `✓ Odhodiť (${requiredCount}) a ukončiť ťah`}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
 export const GameOverModal: React.FC<{
   winnerId: number | null;
   viewerId?: number;
@@ -434,7 +557,7 @@ export const GameOverModal: React.FC<{
         <h2 className={youWon ? 'txt-safe' : 'txt-danger'}>
           {youWon ? 'PREŽIL SI NOC!' : 'PRÍŠERA SI VYBRALA SVOJU DAŇ'}
         </h2>
-        {winner && (
+        {winner ? (
           <div className="winner-card">
             <PortraitIcon id={winner.portrait} alive={true} size={64} />
             <div>
@@ -443,6 +566,10 @@ export const GameOverModal: React.FC<{
               <div className="muted">Zostávajúca Sanity: {winner.sanity} / 7</div>
             </div>
           </div>
+        ) : (
+          <p className="muted" style={{ marginTop: 4, marginBottom: 12 }}>
+            Nikto neprežil noc — všetci hráči prišli o rozum naraz.
+          </p>
         )}
 
         <div className="gameover-roster">

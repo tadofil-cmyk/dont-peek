@@ -259,7 +259,7 @@ export function useMultiplayerRoom(botSpeed: BotSpeed) {
     if (!auth || roleRef.current !== 'host') return;
     const gs = auth.getGameState();
     if (!gs) return;
-    if (gs.phase !== 'draw' && gs.phase !== 'main' && gs.phase !== 'overflow') return;
+    if (gs.phase !== 'draw' && gs.phase !== 'main' && gs.phase !== 'discard') return;
     const active = gs.players[gs.current];
     if (!active || !active.alive || active.isHuman) return;
 
@@ -316,22 +316,28 @@ export function useMultiplayerRoom(botSpeed: BotSpeed) {
       const syncFromPresence = () => {
         const state = ch.presenceState<PresenceMeta>();
         const onlineIds = new Set<string>();
+        const rejoinedDuringPlay: string[] = [];
         let changed = false;
+        const prevPlayers = auth.getLobbySnapshot().players;
         for (const metas of Object.values(state)) {
           for (const meta of metas) {
             if (!meta?.clientId) continue;
             onlineIds.add(meta.clientId);
             if (meta.clientId !== myClientId) {
+              const hadInbox = hostGuestInboxesRef.current.has(meta.clientId);
               if (meta.inboxId) {
                 ensureGuestInbox(meta.clientId, meta.inboxId);
               }
               if (auth.getStatus() === 'lobby') {
-                const exists = auth
-                  .getLobbySnapshot()
-                  .players.some((p) => p.clientId === meta.clientId);
+                const exists = prevPlayers.some((p) => p.clientId === meta.clientId);
                 if (!exists) {
                   const res = auth.upsertGuest(meta.clientId, meta.name || 'Hráč', meta.portrait);
                   if (res.accepted) changed = true;
+                }
+              } else {
+                const prev = prevPlayers.find((p) => p.clientId === meta.clientId);
+                if (prev && (!prev.online || !hadInbox)) {
+                  rejoinedDuringPlay.push(meta.clientId);
                 }
               }
             }
@@ -339,6 +345,9 @@ export function useMultiplayerRoom(botSpeed: BotSpeed) {
         }
         if (auth.syncOnlineClients(onlineIds) || changed) {
           broadcastLobbyState();
+        }
+        for (const cid of rejoinedDuringPlay) {
+          sendFilteredViewToGuest(cid);
         }
       };
 
@@ -517,6 +526,14 @@ export function useMultiplayerRoom(botSpeed: BotSpeed) {
         if (snap.status === 'lobby') {
           setView(null);
           lastStateVersionRef.current = 0;
+        } else if (snap.stateVersion > lastStateVersionRef.current) {
+          const expectedVersion = snap.stateVersion;
+          const tResync = window.setTimeout(() => {
+            if (lastStateVersionRef.current < expectedVersion) {
+              sendSyncReq();
+            }
+          }, 550);
+          timersRef.current.push(tResync);
         }
       });
 

@@ -163,4 +163,151 @@ describe('HostAuthority (authoritative multiplayer engine & filtering)', () => {
       expect(auth.stepBotTurn(rand, true)).toBe(true);
     }
   });
+
+  it('syncs end-of-turn discard phase and discarded cards across authoritative host views and supports AI takeover', () => {
+    const auth = new HostAuthority('DISC', 'c0', 'Alice');
+    auth.upsertGuest('c1', 'Bob');
+    auth.upsertGuest('c2', 'Cyril');
+    expect(auth.startGame(202).ok).toBe(true);
+
+    const clients = ['c0', 'c1', 'c2'];
+    const state = auth.getGameState()!;
+    const activeId = state.current;
+    const activeClient = clients.find((c) => auth.getPlayerIdForClient(c) === activeId)!;
+    const otherClient = clients.find((c) => c !== activeClient)!;
+
+    // Dobratie karty
+    expect(auth.handleAction(activeClient, { type: 'DRAW_DECK' }, 'd-1').ok).toBe(true);
+
+    // Nastavíme aktívnemu hráčovi 9 kariet v ruke (6 + 2 + 1)
+    const gs = auth.getGameState()!;
+    const extraCards = gs.deck.splice(0, 6);
+    gs.players[activeId].hand.push(...extraCards);
+    expect(gs.players[activeId].hand.length).toBe(9);
+
+    const versionBeforeEnd = auth.getStateVersion();
+    const endRes = auth.handleAction(activeClient, { type: 'END_TURN' }, 'd-2');
+    expect(endRes.ok).toBe(true);
+    expect(endRes.stateChanged).toBe(true);
+    expect(auth.getStateVersion()).toBe(versionBeforeEnd + 1);
+    expect(auth.getGameState()!.phase).toBe('discard');
+
+    // Ostatní hráči vidia fázu 'discard' a počet kariet 9, ale NIE obsah ruky
+    const otherDuringDiscard = auth.getFilteredViewForClient(otherClient)!;
+    expect(otherDuringDiscard.phase).toBe('discard');
+    expect(otherDuringDiscard.players[activeId].handCount).toBe(9);
+    expect(otherDuringDiscard.players[activeId].hand).toBeNull();
+
+    // Nesprávny hráč ani nesprávny počet kariet neprejde
+    const handIds = auth.getGameState()!.players[activeId].hand.map((c) => c.id);
+    expect(
+      auth.handleAction(otherClient, { type: 'DISCARD_EXCESS', cardIds: handIds.slice(0, 3) }, 'd-bad1').ok,
+    ).toBe(false);
+    expect(
+      auth.handleAction(activeClient, { type: 'DISCARD_EXCESS', cardIds: handIds.slice(0, 2) }, 'd-bad2').ok,
+    ).toBe(false);
+
+    // Aktívny hráč potvrdí 3 karty na odhodenie -> karty idú do discard pile a ťah prejde ďalšiemu
+    const toDiscard = handIds.slice(0, 3);
+    const discRes = auth.handleAction(activeClient, { type: 'DISCARD_EXCESS', cardIds: toDiscard }, 'd-3');
+    expect(discRes.ok).toBe(true);
+    expect(discRes.stateChanged).toBe(true);
+    expect(auth.getGameState()!.phase).toBe('draw');
+    expect(auth.getGameState()!.current).not.toBe(activeId);
+
+    const activeAfter = auth.getFilteredViewForClient(activeClient)!;
+    const otherAfter = auth.getFilteredViewForClient(otherClient)!;
+    expect(activeAfter.me.hand?.length).toBe(6);
+    expect(otherAfter.players[activeId].handCount).toBe(6);
+    expect(otherAfter.discardCount).toBe(3);
+    expect(otherAfter.discardTop?.id).toBe(toDiscard[2]);
+
+    // Overíme aj AI takeover, ak by odpojený hráč ostal visieť vo fáze 'discard'
+    const nextId = auth.getGameState()!.current;
+    const nextClient = clients.find((c) => auth.getPlayerIdForClient(c) === nextId)!;
+    if (nextClient !== 'c0') {
+      expect(auth.handleAction(nextClient, { type: 'DRAW_DECK' }, 'd-4').ok).toBe(true);
+      const gs2 = auth.getGameState()!;
+      gs2.players[nextId].hand.push(...gs2.deck.splice(0, 5));
+      expect(auth.handleAction(nextClient, { type: 'END_TURN' }, 'd-5').ok).toBe(true);
+      expect(auth.getGameState()!.phase).toBe('discard');
+      auth.removeGuest(nextClient);
+      expect(auth.stepBotTurn(makeRng(77), true)).toBe(true);
+      expect(auth.getGameState()!.players[nextId].hand.length).toBe(6);
+      expect(auth.getGameState()!.phase).toBe('draw');
+    }
+  });
+
+  it('broadcasts identical simultaneous tie-breaking damage and round summaries to all clients and waits for explicit ready', () => {
+    const auth = new HostAuthority('TIES', 'c0', 'Alice');
+    auth.upsertGuest('c1', 'Bob');
+    auth.upsertGuest('c2', 'Cyril');
+    expect(auth.startGame(303).ok).toBe(true);
+
+    const clients = ['c0', 'c1', 'c2'];
+    const gs = auth.getGameState()!;
+    const activeId = gs.current;
+    const activeClient = clients.find((c) => auth.getPlayerIdForClient(c) === activeId)!;
+
+    expect(auth.handleAction(activeClient, { type: 'DRAW_DECK' }, 't-draw').ok).toBe(true);
+
+    // Nastavíme prázdny balíček, Príšeru za oknom a remízu medzi hráčmi 0 a 1 (obaja 2 body: blue 2 vs Spy)
+    const state = auth.getGameState()!;
+    state.deck = [];
+    state.windowCard = 'monster';
+    state.players[0].hand = [{ id: 'b2', kind: 'number', color: 'blue', value: 2 }];
+    state.players[0].table = [];
+    state.players[0].sanity = 7;
+    state.players[0].items = [];
+
+    state.players[1].hand = [{ id: 'spy2', kind: 'spy' }]; // Spy = 2 body -> remíza s hráčom 0!
+    state.players[1].table = [];
+    state.players[1].sanity = 6;
+    state.players[1].items = [];
+
+    state.players[2].hand = [{ id: 'r4', kind: 'number', color: 'red', value: 4 }];
+    state.players[2].table = [];
+    state.players[2].sanity = 7;
+    state.players[2].items = [];
+
+    const versionBefore = auth.getStateVersion();
+    const endRes = auth.handleAction(activeClient, { type: 'END_TURN' }, 't-end');
+    expect(endRes.ok).toBe(true);
+    expect(endRes.stateChanged).toBe(true);
+    expect(auth.getStateVersion()).toBe(versionBefore + 1);
+    expect(auth.getLobbySnapshot().stateVersion).toBe(auth.getStateVersion());
+    expect(auth.getLobbySnapshot().readyClientIds).toEqual([]);
+
+    // Všetci klienti dostanú rovnaký roundResult s oboma remizujúcimi obeťami a plným poškodením −4 pre oboch
+    for (const cid of clients) {
+      const view = auth.getFilteredViewForClient(cid)!;
+      expect(view.phase).toBe('roundEnd');
+      expect(view.roundResult?.kind).toBe('peek');
+      expect(view.roundResult?.victims).toEqual([0, 1]);
+      expect(view.roundResult?.triggeringScore).toBe(2);
+      expect(view.roundResult?.sanityLoss).toBe(4);
+      expect(view.players[0].sanity).toBe(3); // 7 - 4
+      expect(view.players[1].sanity).toBe(2); // 6 - 4
+      expect(view.players[2].sanity).toBe(7);
+      expect(view.roundResult?.playerSummaries).toEqual([
+        expect.objectContaining({ playerId: 0, name: 'Alice', score: 2, damage: 4, sanityBefore: 7, sanityAfter: 3, isVictim: true }),
+        expect.objectContaining({ playerId: 1, name: 'Bob', score: 2, damage: 4, sanityBefore: 6, sanityAfter: 2, isVictim: true }),
+        expect.objectContaining({ playerId: 2, name: 'Cyril', score: 4, damage: 0, sanityBefore: 7, sanityAfter: 7, isVictim: false }),
+      ]);
+      // Tajné ruky súperov ostávajú aj pri súhrne skryté
+      for (const p of view.players) {
+        if (p.id !== view.viewerId) expect(p.hand).toBeNull();
+      }
+    }
+
+    // Kolo sa nesmie samo posunúť, kým všetci online hráči nekliknú "Pripravený"
+    expect(auth.markRoundReady('c0', 1).stateChanged).toBe(false);
+    expect(auth.getGameState()!.phase).toBe('roundEnd');
+    expect(auth.markRoundReady('c1', 1).stateChanged).toBe(false);
+    expect(auth.getGameState()!.phase).toBe('roundEnd');
+    const lastReady = auth.markRoundReady('c2', 1);
+    expect(lastReady.stateChanged).toBe(true);
+    expect(auth.getGameState()!.round).toBe(2);
+    expect(auth.getGameState()!.phase).toBe('draw');
+  });
 });

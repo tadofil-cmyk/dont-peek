@@ -21,6 +21,8 @@ export interface LobbySnapshot {
   botCount: number;
   /** Ktorí ľudskí hráči už potvrdili prechod na ďalšiu noc (v phase === 'roundEnd'). */
   readyClientIds: string[];
+  /** Aktuálna verzia autoritatívneho herného stavu (pre detekciu zmeškaných view broadcastov). */
+  stateVersion: number;
   version: number;
 }
 

@@ -76,25 +76,59 @@ export type GameEventBody =
   | { type: 'kickFail'; player: number; target: number }
   | { type: 'axe'; player: number; level: number; affected: number[] }
   | { type: 'axeBreakBarricade'; player: number; target: number }
-  | { type: 'overflow'; player: number }
+  | { type: 'discardExcess'; player: number; cards: Card[] }
   | { type: 'roundEnd' }
   | { type: 'eliminated'; player: number };
 
 export type GameEvent = GameEventBody & { seq: number; visibleTo: Visibility };
 
+export interface RoundPlayerSummary {
+  playerId: number;
+  name: string;
+  /** Či bol hráč nažive v momente vyhodnotenia konca kola. */
+  wasAlive: boolean;
+  /** Celkové body hráča za kolo (stôl + ruka) pri vyhodnotení. */
+  score: number;
+  /** Sanity pred vyhodnotením poškodenia na konci kola. */
+  sanityBefore: number;
+  /** Sanity po vyhodnotení poškodenia na konci kola. */
+  sanityAfter: number;
+  /** Poškodenie (strata Sanity) utŕžené pri tomto vyhodnotení (0 ak žiadne). */
+  damage: number;
+  /** Či hráč čelil oknu (Peek / Kick Out). */
+  isVictim: boolean;
+  /** Či hráča ochránila Barikáda pri Peeku. */
+  barricaded: boolean;
+  /** Či hráč použil Baterku proti prázdnemu oknu. */
+  flashlightUsed: boolean;
+  /** Či bol hráč vyradený práve týmto vyhodnotením. */
+  eliminated: boolean;
+}
+
 export interface RoundResult {
   kind: 'peek' | 'kick' | 'nobody';
   round: number;
+  /** Primárna obeť (prvá zo zoznamu `victims`, zachované pre spätnú kompatibilitu). */
   victim: number | null;
+  /** Všetky obete kola (viac hráčov pri remíze na spúšťacom najnižšom skóre). */
+  victims: number[];
+  /** Najnižšie spúšťacie skóre pri Peeku (null pri Kick Out alebo keď sú všetci zabarikádovaní). */
+  triggeringScore: number | null;
   kicker: number | null;
   window: WindowCard;
+  /** Plná strata Sanity aplikovaná na nechránenú obeť (pri remíze dostáva každý plnú hodnotu). */
   sanityLoss: number;
+  /** Či aspoň jedna obeť použila Baterku. */
   flashlightUsed: boolean;
+  /** Hráči, ktorým Baterka znegovala stratu pri prázdnom okne. */
+  flashlightUsers: number[];
   barricaded: number[];
   eliminated: number[];
+  /** Kompletný prehľad skóre a poškodenia všetkých hráčov za toto kolo. */
+  playerSummaries: RoundPlayerSummary[];
 }
 
-export type Phase = 'draw' | 'main' | 'overflow' | 'roundEnd' | 'gameOver';
+export type Phase = 'draw' | 'main' | 'discard' | 'roundEnd' | 'gameOver';
 
 export interface TurnState {
   cardActions: number;
@@ -148,4 +182,5 @@ export type Action =
   | { type: 'USE_AXE'; itemId: string; mode: 'equalize' }
   | { type: 'USE_AXE'; itemId: string; mode: 'breakBarricade'; target: number }
   | { type: 'END_TURN' }
+  | { type: 'DISCARD_EXCESS'; cardIds: string[] }
   | { type: 'NEXT_ROUND' };

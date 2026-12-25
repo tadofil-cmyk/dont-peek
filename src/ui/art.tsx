@@ -107,8 +107,8 @@ export const SpecialIcon: React.FC<{ kind: SpecialKind; size?: number }> = ({ ki
     case 'steal':
       return (
         <svg width={size} height={size} viewBox="0 0 40 40" fill="none">
-          <rect x="8" y="6" width="14" height="19" rx="2" fill="#3a3026" stroke="#f0b65e" strokeWidth="2.2" transform="rotate(-10 15 15)" />
-          <path d="M16 25C16 21 20 18 24 19L30 21C32.5 22 33 25 31 28L27 33H17L15 28L16 25Z" fill="#d4a077" stroke="#0b0c0e" strokeWidth="2.4" />
+          <rect x="8" y="6" width="14" height="19" rx="2" fill="#2b0c15" stroke="#f25c78" strokeWidth="2.2" transform="rotate(-10 15 15)" />
+          <path d="M16 25C16 21 20 18 24 19L30 21C32.5 22 33 25 31 28L27 33H17L15 28L16 25Z" fill="#e6ccd3" stroke="#0b0c0e" strokeWidth="2.4" />
           <path d="M21 22V28M25 23V28" stroke="#0b0c0e" strokeWidth="1.8" />
         </svg>
       );
