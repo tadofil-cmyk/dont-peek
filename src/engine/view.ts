@@ -1,4 +1,5 @@
 import type { GameConfig } from './config';
+import { getWindowComposition } from './engine';
 import type {
   Card,
   GameEvent,
@@ -37,6 +38,8 @@ export interface PlayerView {
   discardCount: number;
   discardTop: Card | null;
   windowDeckCount: number;
+  windowMonsters: number;
+  windowEmpty: number;
   availableItems: ItemType[];
   round: number;
   turn: number;
@@ -83,6 +86,8 @@ export function getPlayerView(state: GameState, viewerId: number): PlayerView {
     };
   }
 
+  const windowComp = getWindowComposition(state.config, state.round);
+
   return {
     viewerId,
     config: state.config,
@@ -93,6 +98,8 @@ export function getPlayerView(state: GameState, viewerId: number): PlayerView {
     discardCount: state.discard.length,
     discardTop: state.discard.length > 0 ? { ...state.discard[state.discard.length - 1] } : null,
     windowDeckCount: state.windowDeck.length + (state.windowCard ? 1 : 0),
+    windowMonsters: windowComp.monsters,
+    windowEmpty: windowComp.empty,
     availableItems: [...state.availableItems],
     round: state.round,
     turn: state.turn,

@@ -125,10 +125,22 @@ function nextAliveId(s: GameState, fromId: number): number {
   return fromId;
 }
 
-function buildWindowDeck(config: GameConfig, rand: () => number): WindowCard[] {
+export function getWindowComposition(
+  config: GameConfig,
+  round: number,
+): { monsters: number; empty: number } {
+  const emptyReduction = round <= 1 ? 0 : round === 2 ? 1 : 2;
+  return {
+    monsters: config.windowMonsters,
+    empty: Math.max(0, config.windowEmpty - emptyReduction),
+  };
+}
+
+function buildWindowDeck(config: GameConfig, round: number, rand: () => number): WindowCard[] {
+  const { monsters, empty } = getWindowComposition(config, round);
   const arr: WindowCard[] = [];
-  for (let i = 0; i < config.windowMonsters; i++) arr.push('monster');
-  for (let i = 0; i < config.windowEmpty; i++) arr.push('empty');
+  for (let i = 0; i < monsters; i++) arr.push('monster');
+  for (let i = 0; i < empty; i++) arr.push('empty');
   return shuffleInPlace(arr, rand);
 }
 
@@ -182,7 +194,7 @@ function startRound(s: GameState): void {
   }
 
   // Balíček Okna a spoločná ponuka predmetov na ploche
-  s.windowDeck = buildWindowDeck(s.config, rand);
+  s.windowDeck = buildWindowDeck(s.config, s.round, rand);
   s.windowCard = s.windowDeck.pop()!;
   s.availableItems = [...ALL_ITEMS];
 

@@ -966,7 +966,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
                 <span className="sill-deck-hint">
                   <MonsterThumb size={16} />
                   <span>
-                    Okno: {view.config.windowMonsters} Príšery / {view.config.windowEmpty} Prázdno
+                    Okno: {view.windowMonsters} Príšery / {view.windowEmpty} Prázdno
                   </span>
                 </span>
               )}
