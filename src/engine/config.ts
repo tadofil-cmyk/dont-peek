@@ -1,3 +1,5 @@
+export const APP_VERSION = '1.3';
+
 // Ladiace konštanty – GDD kap. 15.1
 export interface GameConfig {
   startSanity: number;

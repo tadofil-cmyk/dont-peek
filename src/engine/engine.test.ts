@@ -169,7 +169,7 @@ describe("Don't Peek – rules engine", () => {
     expect(s.knowledge[s.current].window?.stale).toBe(true);
   });
 
-  it('starts every round with locked doors, hides state after Key, and handles Boot failure vs success', () => {
+  it('starts game with locked doors, hides state after Key, persists across rounds, and handles Boot failure vs success', () => {
     let s = drawDeckToMain(createGame({ playerCount: 3, seed: 11 }));
     const actor = s.current;
     const other = (actor + 1) % 3;
@@ -216,10 +216,11 @@ describe("Don't Peek – rules engine", () => {
     expect(s.roundResult?.sanityLoss).toBe(0);
     expect(s.players[other].sanity).toBe(7);
 
-    // V novom kole sú dvere opäť zamknuté a všetci to vedia
+    // V novom kole stav dverí aj znalosť hráčov pretrváva (neresetuje sa)
     s = applyAction(s, { type: 'NEXT_ROUND' });
-    expect(s.door).toBe('locked');
-    expect(s.players.every((p) => s.knowledge[p.id].door === 'locked')).toBe(true);
+    expect(s.door).toBe('unlocked');
+    expect(s.knowledge[actor].door).toBe('unlocked');
+    expect(s.knowledge[other].door).toBe('unknown');
   });
 
   it('bot does not waste Boot while doors are locked, and unlocks with Key first before kicking', () => {

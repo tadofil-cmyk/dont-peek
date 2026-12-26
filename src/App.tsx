@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { sound } from './audio/sound';
+import { APP_VERSION } from './engine/config';
 import { createGame } from './engine/engine';
 import { randomSeed } from './engine/rng';
 import type { GameState } from './engine/types';
@@ -183,6 +184,10 @@ export const App: React.FC = () => {
           onClose={() => setShowSettings(false)}
         />
       )}
+
+      <div className="app-version-badge" aria-label="App version">
+        v{APP_VERSION}
+      </div>
     </div>
   );
 };

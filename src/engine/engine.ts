@@ -175,10 +175,9 @@ function startRound(s: GameState): void {
     if (s.deck.length > 0) s.market.push(s.deck.pop()!);
   }
 
-  // Dvere sú na začiatku každého kola zamknuté a všetci to vedia
-  s.door = 'locked';
+  // Stav dverí (s.door a knowledge[p.id].door) pretrváva medzi kolami;
+  // zamknuté sú len na úplnom začiatku hry v createGame().
   for (const p of s.players) {
-    s.knowledge[p.id].door = 'locked';
     s.knowledge[p.id].window = null;
   }
 
@@ -197,7 +196,9 @@ function startRound(s: GameState): void {
 
   pushLog(
     s,
-    `--- Noc ${s.round} začína. Dvere sú zamknuté. Začína ${s.players[s.current].name}. ---`,
+    s.round === 1
+      ? `--- Noc ${s.round} začína. Dvere sú zamknuté. Začína ${s.players[s.current].name}. ---`
+      : `--- Noc ${s.round} začína. Začína ${s.players[s.current].name}. ---`,
     'round',
   );
   pushEvent(s, { type: 'roundStart' }, 'all');

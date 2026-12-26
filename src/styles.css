@@ -3705,3 +3705,21 @@ h3,
     justify-content: center;
   }
 }
+
+/* Subtle version badge in bottom-right corner */
+.app-version-badge {
+  position: fixed;
+  right: 10px;
+  bottom: 8px;
+  z-index: 40;
+  font-size: 11px;
+  line-height: 1;
+  letter-spacing: 0.04em;
+  color: rgba(255, 255, 255, 0.42);
+  background: rgba(10, 12, 18, 0.45);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 999px;
+  padding: 3px 7px;
+  pointer-events: none;
+  user-select: none;
+}
