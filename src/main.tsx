@@ -1,4 +1,5 @@
 import '@fontsource/bangers/400.css';
+import '@fontsource/creepster/400.css';
 import '@fontsource/patrick-hand/400.css';
 import React from 'react';
 import ReactDOM from 'react-dom/client';

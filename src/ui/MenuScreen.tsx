@@ -121,9 +121,10 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({
         </button>
       </div>
 
-      {/* Spodný kompaktný panel tlačidiel pod titulkom artworku */}
+      {/* Horný názov hry + spodný kompaktný panel tlačidiel */}
+      <h1 className="menu-title">DON&apos;T PEEK</h1>
+
       <main className="menu-landing">
-        <h1 className="sr-only">Don&apos;t Peek</h1>
         <div className="menu-dock">
           <button
             type="button"

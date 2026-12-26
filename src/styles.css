@@ -11,6 +11,7 @@
   --safe: #5bc47b;
   --petrol: #1a2d3c;
   --font-display: 'Bangers', 'Patrick Hand', sans-serif;
+  --font-horror: 'Creepster', 'Bangers', sans-serif;
   --font-comic: 'Patrick Hand', 'Segoe UI', system-ui, sans-serif;
   --font-ui: 'Segoe UI', system-ui, -apple-system, sans-serif;
 }
@@ -214,11 +215,11 @@ h3,
   height: 100vh;
   height: 100dvh;
   width: 100%;
-  padding: 16px 16px calc(22px + env(safe-area-inset-bottom, 0px));
+  padding: clamp(28px, 5.5vh, 56px) 16px calc(22px + env(safe-area-inset-bottom, 0px));
   overflow: hidden;
   background: #06090e;
   flex-direction: column;
-  justify-content: flex-end;
+  justify-content: space-between;
   align-items: center;
 }
 
@@ -235,7 +236,7 @@ h3,
   height: 100%;
   display: block;
   object-fit: cover;
-  object-position: center 28%;
+  object-position: center 30%;
   filter: brightness(0.84) contrast(1.06) saturate(0.96);
 }
 
@@ -247,8 +248,9 @@ h3,
   background:
     linear-gradient(
       180deg,
-      rgba(5, 8, 13, 0.22) 0%,
-      rgba(5, 8, 13, 0.04) 36%,
+      rgba(5, 8, 13, 0.44) 0%,
+      rgba(5, 8, 13, 0.14) 24%,
+      rgba(5, 8, 13, 0.04) 40%,
       rgba(5, 8, 13, 0.56) 68%,
       rgba(4, 6, 10, 0.92) 100%
     ),
@@ -403,6 +405,32 @@ h3,
   color: #f3a6a6;
   border-color: rgba(212, 74, 74, 0.48);
   background: rgba(46, 17, 19, 0.68);
+}
+
+.menu-title {
+  position: relative;
+  z-index: 10;
+  margin: 0;
+  font-family: var(--font-horror);
+  font-size: clamp(3rem, 7.5vw, 5.4rem);
+  font-weight: 400;
+  line-height: 0.96;
+  letter-spacing: 0.07em;
+  text-align: center;
+  text-transform: uppercase;
+  color: #efe2c4;
+  text-shadow:
+    0 3px 0 #07080a,
+    3px 4px 0 #07080a,
+    -2px -1px 0 #07080a,
+    2px -1px 0 #07080a,
+    -2px 3px 0 #07080a,
+    0 8px 22px rgba(0, 0, 0, 0.9),
+    0 0 28px rgba(175, 42, 42, 0.32),
+    0 0 18px rgba(230, 179, 71, 0.18);
+  filter: drop-shadow(0 6px 14px rgba(0, 0, 0, 0.78));
+  user-select: none;
+  pointer-events: none;
 }
 
 .menu-landing {
@@ -3113,7 +3141,12 @@ h3,
 /* ========== RESPONSIVE: NARROW MENU (<= 520px) ========== */
 @media (max-width: 520px) {
   .menu-screen-fullscreen {
-    padding: 10px 10px calc(24px + env(safe-area-inset-bottom, 0px));
+    padding: max(54px, calc(env(safe-area-inset-top, 12px) + 42px)) 10px calc(24px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .menu-title {
+    font-size: clamp(2.5rem, 12vw, 3.6rem);
+    letter-spacing: 0.06em;
   }
 
   .menu-floating-bar .btn-label {
@@ -4149,8 +4182,13 @@ h3,
 
   /* Menu / Setup / Lobby fit cleanly on short landscape screens without scrolling */
   .menu-screen-fullscreen {
-    padding: 6px 12px calc(8px + env(safe-area-inset-bottom, 0px));
-    justify-content: flex-end;
+    padding: 10px 12px calc(8px + env(safe-area-inset-bottom, 0px));
+    justify-content: space-between;
+  }
+
+  .menu-title {
+    font-size: clamp(1.9rem, 7.5vh, 2.8rem);
+    letter-spacing: 0.06em;
   }
 
   .menu-backdrop-img {
