@@ -10,12 +10,20 @@ import {
   sumPoints,
   WINDOW_NAME,
 } from '../engine/cards';
-import type { Card, ItemType, Knowledge, RoundActivity, SpecialKind } from '../engine/types';
+import type {
+  Card,
+  ItemType,
+  Knowledge,
+  LogEntry,
+  RoundActivity,
+  SpecialKind,
+} from '../engine/types';
 import type { PublicPlayerView } from '../engine/view';
-import { DoorIcon, MonsterThumb, PortraitIcon } from './art';
+import { BarricadeArt, DoorIcon, ITEM_IMG, MonsterThumb, PortraitIcon } from './art';
 import { CardView } from './CardView';
 import { ItemBadge } from './ItemBadge';
 import type { BotSpeed, UserSettings } from './settings';
+import { ITEM_ACTIVE } from '../engine/cards';
 
 export const RulesModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   const items: ItemType[] = ['flashlight', 'key', 'boot', 'axe', 'barricade'];
@@ -620,3 +628,79 @@ export const GameOverModal: React.FC<{
     </div>
   );
 };
+
+export const ItemDetailModal: React.FC<{
+  item: ItemType;
+  canStartCraft: boolean;
+  onStartCraft: () => void;
+  onClose: () => void;
+}> = ({ item, canStartCraft, onStartCraft, onClose }) => {
+  const img = ITEM_IMG[item];
+  const active = ITEM_ACTIVE[item];
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal-box comic-box modal-sm item-detail-modal" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-header">
+          <h2>{ITEM_NAME[item].toUpperCase()}</h2>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={onClose}>
+            ✕
+          </button>
+        </div>
+
+        <div className="item-detail-hero">
+          <div className="item-detail-art">
+            {img ? (
+              <img src={img} alt={ITEM_NAME[item]} />
+            ) : (
+              <BarricadeArt className="board-item-svg" />
+            )}
+          </div>
+          <div className="item-detail-meta">
+            <span className={`item-detail-tag ${active ? 'tag-active' : 'tag-passive'}`}>
+              {active ? 'AKTÍVNY PREDMET' : 'PASÍVNY PREDMET'}
+            </span>
+            <div className="item-detail-recipe">Recept: {ITEM_RECIPE[item]}</div>
+          </div>
+        </div>
+
+        <p className="item-detail-desc">{ITEM_DESC[item]}</p>
+
+        <div className="btn-group" style={{ justifyContent: 'center', marginTop: 14 }}>
+          {canStartCraft && (
+            <button type="button" className="btn btn-safe" onClick={onStartCraft}>
+              🛠 Vyrobiť (vyber 4 karty)
+            </button>
+          )}
+          <button type="button" className="btn btn-secondary" onClick={onClose}>
+            Zavrieť
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export const LogModal: React.FC<{
+  log: LogEntry[];
+  round: number;
+  onClose: () => void;
+}> = ({ log, round, onClose }) => (
+  <div className="modal-backdrop" onClick={onClose}>
+    <div className="modal-box comic-box log-modal" onClick={(e) => e.stopPropagation()}>
+      <div className="modal-header">
+        <h2>📜 ZÁZNAM NOCI {round}</h2>
+        <button type="button" className="btn btn-ghost btn-sm" onClick={onClose}>
+          ✕
+        </button>
+      </div>
+      <div className="event-log-scroll log-modal-scroll">
+        {log.slice(-40).map((entry) => (
+          <div key={entry.id} className={`log-line log-${entry.kind}`}>
+            {entry.text}
+          </div>
+        ))}
+      </div>
+    </div>
+  </div>
+);

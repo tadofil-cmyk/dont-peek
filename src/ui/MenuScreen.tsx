@@ -4,6 +4,9 @@ import { ASSETS } from './art';
 
 interface MenuScreenProps {
   muted: boolean;
+  isFullscreen?: boolean;
+  fullscreenSupported?: boolean;
+  onToggleFullscreen?: () => void;
   onToggleMute: () => void;
   onNewGame: () => void;
   onCreateRoom: () => void;
@@ -14,6 +17,9 @@ interface MenuScreenProps {
 
 export const MenuScreen: React.FC<MenuScreenProps> = ({
   muted,
+  isFullscreen = false,
+  fullscreenSupported = false,
+  onToggleFullscreen,
   onToggleMute,
   onNewGame,
   onCreateRoom,
@@ -133,6 +139,22 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({
       </div>
 
       <div className="menu-floating-bar">
+        {fullscreenSupported && onToggleFullscreen && (
+          <button
+            type="button"
+            className={`btn btn-sm ${isFullscreen ? 'btn-primary' : 'btn-secondary'}`}
+            onClick={() => {
+              sound.unlock();
+              sound.playClick();
+              onToggleFullscreen();
+            }}
+            title={isFullscreen ? 'Ukončiť celú obrazovku' : 'Celá obrazovka (Fullscreen)'}
+            aria-label={isFullscreen ? 'Ukončiť celú obrazovku' : 'Celá obrazovka'}
+          >
+            {isFullscreen ? '🗗' : '⛶'}
+            <span className="btn-label"> {isFullscreen ? 'Okno' : 'Celá obr.'}</span>
+          </button>
+        )}
         <button
           type="button"
           className="btn btn-sm btn-secondary"

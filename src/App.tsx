@@ -10,6 +10,7 @@ import { GameScreen } from './ui/GameScreen';
 import { LobbyScreen, type LobbyEntryMode } from './ui/LobbyScreen';
 import { MenuScreen } from './ui/MenuScreen';
 import { RulesModal, SettingsModal } from './ui/Modals';
+import { useFullscreen } from './ui/fullscreen';
 import { loadSettings, saveSettings, type UserSettings } from './ui/settings';
 import { SetupScreen } from './ui/SetupScreen';
 
@@ -24,6 +25,8 @@ export const App: React.FC = () => {
   const [settings, setSettings] = useState<UserSettings>(() => loadSettings());
   const [showRules, setShowRules] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [rotateHintDismissed, setRotateHintDismissed] = useState(false);
+  const fullscreen = useFullscreen();
 
   // Lokálny Singleplayer (proti AI)
   const [lastSetup, setLastSetup] = useState<{ count: number; name: string }>({
@@ -112,6 +115,9 @@ export const App: React.FC = () => {
             onReturnToLobby: mp.state.role === 'host' ? mp.returnToLobby : undefined,
           }}
           settings={settings}
+          isFullscreen={fullscreen.isFullscreen}
+          fullscreenSupported={fullscreen.supported}
+          onToggleFullscreen={fullscreen.toggleFullscreen}
           onToggleMute={toggleMute}
           onPlayAgain={mp.playAgainOnline}
           onMenu={() => void handleExitOnlineToMenu()}
@@ -123,6 +129,9 @@ export const App: React.FC = () => {
           {screen === 'menu' && (
             <MenuScreen
               muted={settings.muted}
+              isFullscreen={fullscreen.isFullscreen}
+              fullscreenSupported={fullscreen.supported}
+              onToggleFullscreen={fullscreen.toggleFullscreen}
               onToggleMute={toggleMute}
               onNewGame={() => setScreen('setup')}
               onCreateRoom={() => openOnlineLobby('create')}
@@ -166,6 +175,9 @@ export const App: React.FC = () => {
               key={gameKey}
               initialState={gameState}
               settings={settings}
+              isFullscreen={fullscreen.isFullscreen}
+              fullscreenSupported={fullscreen.supported}
+              onToggleFullscreen={fullscreen.toggleFullscreen}
               onToggleMute={toggleMute}
               onPlayAgain={() => startNewGame(lastSetup.count, lastSetup.name)}
               onMenu={() => setScreen('menu')}
@@ -183,6 +195,25 @@ export const App: React.FC = () => {
           onChange={setSettings}
           onClose={() => setShowSettings(false)}
         />
+      )}
+
+      {!rotateHintDismissed && (
+        <div className="rotate-hint-overlay" role="status" aria-live="polite">
+          <span className="rotate-hint-icon" aria-hidden="true">
+            📱↻
+          </span>
+          <span className="rotate-hint-text">
+            Otoč mobil na šírku pre najlepší zážitok
+          </span>
+          <button
+            type="button"
+            className="rotate-hint-close"
+            aria-label="Zavrieť upozornenie"
+            onClick={() => setRotateHintDismissed(true)}
+          >
+            ✕
+          </button>
+        </div>
       )}
 
       <div className="app-version-badge" aria-label="App version">

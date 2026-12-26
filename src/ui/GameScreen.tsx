@@ -15,6 +15,7 @@ import {
   validRecipes,
   WINDOW_NAME,
 } from '../engine/cards';
+import { APP_VERSION } from '../engine/config';
 import { applyAction, canPerformAction } from '../engine/engine';
 import { makeRng, randomSeed } from '../engine/rng';
 import type { Action, Card, GameState, ItemType, WindowCard } from '../engine/types';
@@ -38,7 +39,9 @@ import {
   AxeChoiceModal,
   DiscardExcessModal,
   GameOverModal,
+  ItemDetailModal,
   KeyChoiceModal,
+  LogModal,
   NotebookModal,
 } from './Modals';
 import { PeekOverlay } from './PeekOverlay';
@@ -62,6 +65,9 @@ interface GameScreenProps {
   remoteView?: PlayerView;
   multiplayer?: MultiplayerGameBridge;
   settings: UserSettings;
+  isFullscreen?: boolean;
+  fullscreenSupported?: boolean;
+  onToggleFullscreen?: () => void;
   onToggleMute: () => void;
   onPlayAgain: () => void;
   onMenu: () => void;
@@ -104,6 +110,9 @@ export const GameScreen: React.FC<GameScreenProps> = ({
   remoteView,
   multiplayer,
   settings,
+  isFullscreen = false,
+  fullscreenSupported = false,
+  onToggleFullscreen,
   onToggleMute,
   onPlayAgain,
   onMenu,
@@ -113,6 +122,8 @@ export const GameScreen: React.FC<GameScreenProps> = ({
   const [game, setGame] = useState<GameState | null>(initialState ?? null);
   const [mode, setMode] = useState<PendingMode>({ kind: 'none' });
   const [showNotebook, setShowNotebook] = useState(false);
+  const [showLogModal, setShowLogModal] = useState(false);
+  const [inspectedItem, setInspectedItem] = useState<ItemType | null>(null);
   const [peekAckRound, setPeekAckRound] = useState<number>(0);
   const [spyPopup, setSpyPopup] = useState<{ targetName: string; cards: Card[] } | null>(null);
   const [callout, setCallout] = useState<Callout | null>(null);
@@ -593,22 +604,52 @@ export const GameScreen: React.FC<GameScreenProps> = ({
   }
 
   function handleBoardItemClick(type: ItemType) {
-    if (!isMyTurn || view.phase !== 'main' || view.turnState.crafted) return;
-    if (mode.kind === 'craft' && craftRecipes.includes(type)) {
+    const canCraftTurn = isMyTurn && view.phase === 'main' && !view.turnState.crafted;
+    if (canCraftTurn && mode.kind === 'craft' && craftRecipes.includes(type)) {
       dispatch({ type: 'CRAFT', cardIds: mode.selectedIds, item: type });
       return;
     }
     sound.playClick();
+    const isCompactLandscape =
+      typeof window !== 'undefined' &&
+      window.matchMedia('(max-height: 550px) and (orientation: landscape)').matches;
+    if (!canCraftTurn || isCompactLandscape) {
+      setInspectedItem(type);
+      return;
+    }
     if (mode.kind !== 'craft') {
       setMode({ kind: 'craft', selectedIds: [] });
     }
   }
+
+  const turnBadgeText =
+    view.phase === 'roundEnd'
+      ? 'Vyhodnotenie noci'
+      : view.phase === 'gameOver'
+        ? 'Koniec hry'
+        : isDiscarding
+          ? 'TVOJ ŤAH • ODHOĎ'
+          : isDrawing
+            ? 'TVOJ ŤAH • DOBRATIE'
+            : isMyTurn
+              ? 'TVOJ ŤAH'
+              : view.phase === 'discard'
+                ? `${currentActorName} odhadzuje...`
+                : `Na ťahu: ${currentActorName}`;
+
+  const doorShortLabel =
+    view.knowledge.door === 'unlocked'
+      ? 'Odomk.'
+      : view.knowledge.door === 'locked'
+        ? 'Zamk.'
+        : 'Dvere ?';
 
   return (
     <div className={`game-screen ${me.alive && me.sanity <= 2 ? 'low-sanity-active' : ''}`}>
       <div className="rain-layer rain-subtle" />
       {me.alive && me.sanity <= 2 && <div className="low-sanity-vignette" />}
 
+      <div className="top-shell">
       {/* Horná lišta */}
       <header className="top-bar">
         <div className="top-bar-left">
@@ -625,21 +666,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
             </span>
           )}
           <span className="night-pill">NOC {view.round}</span>
-          <span className="turn-pill">
-            {view.phase === 'roundEnd'
-              ? 'Vyhodnotenie noci'
-              : view.phase === 'gameOver'
-                ? 'Koniec hry'
-                : isDiscarding
-                  ? 'TVOJ ŤAH • ODHOĎ KARTY'
-                  : isDrawing
-                    ? 'TVOJ ŤAH • DOBRATIE'
-                    : isMyTurn
-                      ? 'TVOJ ŤAH'
-                      : view.phase === 'discard'
-                        ? `${currentActorName} odhadzuje...`
-                        : `Na ťahu: ${currentActorName}`}
-          </span>
+          <span className="turn-pill">{turnBadgeText}</span>
         </div>
         <div className="top-bar-right">
           <button
@@ -650,6 +677,34 @@ export const GameScreen: React.FC<GameScreenProps> = ({
           >
             <span>{settings.muted ? '🔇' : '🔊'}</span>
             <span className="btn-label"> {settings.muted ? 'Stíšené' : 'Zvuk'}</span>
+          </button>
+          {fullscreenSupported && onToggleFullscreen && (
+            <button
+              type="button"
+              className={`btn btn-sm ${isFullscreen ? 'btn-primary' : 'btn-secondary'}`}
+              onClick={() => {
+                sound.unlock();
+                sound.playClick();
+                onToggleFullscreen();
+              }}
+              title={isFullscreen ? 'Ukončiť celú obrazovku' : 'Celá obrazovka (Fullscreen)'}
+              aria-label={isFullscreen ? 'Ukončiť celú obrazovku' : 'Celá obrazovka'}
+            >
+              <span>{isFullscreen ? '🗗' : '⛶'}</span>
+              <span className="btn-label"> {isFullscreen ? 'Okno' : 'Celá obr.'}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm mobile-log-btn"
+            onClick={() => {
+              sound.playClick();
+              setShowLogModal(true);
+            }}
+            title="Záznam noci"
+            aria-label="Záznam noci"
+          >
+            <span>📜</span>
           </button>
           <button
             type="button"
@@ -697,6 +752,9 @@ export const GameScreen: React.FC<GameScreenProps> = ({
           >
             Menu
           </button>
+          <span className="top-version-pill" aria-label="App version">
+            v{APP_VERSION}
+          </span>
         </div>
       </header>
 
@@ -743,6 +801,9 @@ export const GameScreen: React.FC<GameScreenProps> = ({
                     <span className="sanity-num">{opp.sanity}</span>
                   </div>
                 </div>
+                <span className="opp-sanity-compact" title={`Sanity: ${opp.sanity} / 7`}>
+                  🕯{opp.sanity}
+                </span>
               </div>
 
               <div className="opp-stats">
@@ -796,7 +857,9 @@ export const GameScreen: React.FC<GameScreenProps> = ({
           );
         })}
       </section>
+      </div>
 
+      <div className="middle-shell">
       {/* Stred stola: Balíček | Okno | Dvere & Log */}
       <section className="center-stage">
         {/* Ľavý stĺpec: Ťahací balíček + Otvorená ponuka 3 kariet (Market) + Odhadzovací */}
@@ -880,6 +943,22 @@ export const GameScreen: React.FC<GameScreenProps> = ({
 
         {/* Stred: ČISTÉ OKNO S INTERAKTÍVNOU ROLETOU */}
         <div className="window-stage comic-box">
+          <div className="center-mobile-hud">
+            <span className="night-pill">NOC {view.round}</span>
+            <span
+              className={`center-door-pill door-pill-${view.knowledge.door}`}
+              title={`Dvere: ${doorShortLabel}`}
+            >
+              <DoorIcon state={view.knowledge.door} size={15} />
+              <span>{doorShortLabel}</span>
+            </span>
+            <span className={`turn-pill ${isMyTurn ? 'turn-pill-mine' : ''}`}>{turnBadgeText}</span>
+            {multiplayer && (
+              <span className="online-pill" title={`Online miestnosť ${multiplayer.roomCode}`}>
+                🌐 {multiplayer.roomCode}
+              </span>
+            )}
+          </div>
           <div
             role="button"
             tabIndex={canSneakPeek || blindPeek?.phase === 'open' ? 0 : -1}
@@ -1052,10 +1131,9 @@ export const GameScreen: React.FC<GameScreenProps> = ({
                 <button
                   key={itemType}
                   type="button"
-                  disabled={!clickable}
                   className={`board-item-card board-item-${ITEM_ACCENT[itemType]} ${
                     canCraftThisNow ? 'board-item-ready' : playerHasCards ? 'board-item-available' : ''
-                  }`}
+                  } ${!clickable ? 'board-item-readonly' : ''}`}
                   onClick={() => handleBoardItemClick(itemType)}
                   title={`${ITEM_NAME[itemType]} (${ITEM_RECIPE[itemType]}) – ${ITEM_DESC[itemType]}`}
                 >
@@ -1085,6 +1163,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
           </div>
         )}
       </section>
+      </div>
 
       {/* Kontextové lišty (dobratie / výber cieľa / výroba / Rotation / odhodenie / chyba / multiplayer) */}
       {(multiplayer?.hostDisconnected ||
@@ -1094,7 +1173,19 @@ export const GameScreen: React.FC<GameScreenProps> = ({
         mode.kind !== 'none' ||
         isDiscarding ||
         !me.alive) && (
-        <div className="context-banner comic-box">
+        <div
+          className={`context-banner comic-box ${
+            isDrawing &&
+            !errorToast &&
+            !multiplayer?.hostDisconnected &&
+            !(multiplayer?.role === 'host' && activePlayerOffline) &&
+            mode.kind === 'none' &&
+            !isDiscarding &&
+            me.alive
+              ? 'context-banner-draw-only'
+              : ''
+          }`}
+        >
           {multiplayer?.hostDisconnected && (
             <div className="context-row">
               <span className="txt-danger">
@@ -1370,69 +1461,118 @@ export const GameScreen: React.FC<GameScreenProps> = ({
           </div>
 
           <div className="hud-actions">
-            <button
-              type="button"
-              className="btn btn-secondary"
-              disabled={!canSneakPeek || blindPeek !== null}
-              title={
-                me.sanity < view.config.sneakPeekMinSanity
-                  ? 'Zakázané pri Sanity 1'
-                  : 'Potiahni roletu v strede stola a tajne nakukni za okno (−1 Sanity)'
-              }
-              onClick={handleWindowBlindClick}
-            >
-              👁 Sneak Peek (−1)
-            </button>
+            {isDiscarding ? (
+              <>
+                <button
+                  type="button"
+                  className="btn btn-secondary hud-discard-cancel"
+                  disabled={discardSubmitting}
+                  onClick={cancelDiscard}
+                  title="Zrušiť odhadzovanie a vrátiť sa k akciám v tomto ťahu"
+                >
+                  ← Späť
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-danger"
+                  disabled={
+                    discardSubmitting ||
+                    (!discardMinimized && discardSelectedIds.length !== excessHandCount)
+                  }
+                  title={
+                    discardSelectedIds.length === excessHandCount
+                      ? 'Potvrdiť odhodenie vybraných kariet'
+                      : 'Otvorí výber prebytočných kariet na odhodenie'
+                  }
+                  onClick={() => {
+                    if (discardSelectedIds.length === excessHandCount) {
+                      confirmDiscardExcess();
+                    } else {
+                      sound.playClick();
+                      setDiscardMinimized(false);
+                    }
+                  }}
+                >
+                  {discardSelectedIds.length === excessHandCount
+                    ? `✓ Odhoď (${discardSelectedIds.length}/${excessHandCount})`
+                    : `Odhoď karty (${discardSelectedIds.length}/${excessHandCount})`}
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  disabled={!canSneakPeek || blindPeek !== null}
+                  title={
+                    me.sanity < view.config.sneakPeekMinSanity
+                      ? 'Zakázané pri Sanity 1'
+                      : 'Potiahni roletu v strede stola a tajne nakukni za okno (−1 Sanity)'
+                  }
+                  onClick={handleWindowBlindClick}
+                >
+                  👁 <span className="btn-peek-text">Sneak </span>Peek (−1)
+                </button>
 
-            <button
-              type="button"
-              className={`btn ${mode.kind === 'craft' ? 'btn-primary' : canCraftNow ? 'btn-safe' : 'btn-secondary'}`}
-              disabled={!isMyTurn || view.phase !== 'main' || view.turnState.crafted || view.availableItems.length === 0}
-              title={
-                colorHint.length > 0
-                  ? `Máš karty v ruke na: ${colorHint.join(', ')}`
-                  : 'Vyrob voľný predmet z plochy zo 4 kariet v tajnej ruke (max 1× za ťah, mimo limitu 2 kariet)'
-              }
-              onClick={() => {
-                sound.playClick();
-                setMode(mode.kind === 'craft' ? { kind: 'none' } : { kind: 'craft', selectedIds: [] });
-              }}
-            >
-              🛠 Vyrobiť predmet {canCraftNow && mode.kind !== 'craft' ? `(${colorHint.length})` : ''}
-            </button>
+                <button
+                  type="button"
+                  className={`btn ${mode.kind === 'craft' ? 'btn-primary' : canCraftNow ? 'btn-safe' : 'btn-secondary'}`}
+                  disabled={!isMyTurn || view.phase !== 'main' || view.turnState.crafted || view.availableItems.length === 0}
+                  title={
+                    colorHint.length > 0
+                      ? `Máš karty v ruke na: ${colorHint.join(', ')}`
+                      : 'Vyrob voľný predmet z plochy zo 4 kariet v tajnej ruke (max 1× za ťah, mimo limitu 2 kariet)'
+                  }
+                  onClick={() => {
+                    sound.playClick();
+                    setMode(mode.kind === 'craft' ? { kind: 'none' } : { kind: 'craft', selectedIds: [] });
+                  }}
+                >
+                  🛠 <span className="btn-craft-text">Vyrobiť</span>
+                  <span className="btn-craft-extra"> predmet</span>
+                  {canCraftNow && mode.kind !== 'craft' ? ` (${colorHint.length})` : ''}
+                </button>
 
-            <button
-              type="button"
-              className={`btn ${isDiscarding ? 'btn-danger' : 'btn-primary'}`}
-              disabled={!isMyTurn || (view.phase !== 'main' && view.phase !== 'discard')}
-              title={
-                isDiscarding
-                  ? 'Otvorí výber prebytočných kariet na odhodenie'
-                  : excessHandCount > 0
-                    ? `Ukončí ťah a otvorí výber ${excessHandCount} kariet na odhodenie do limitu ${view.config.handLimit}`
-                    : 'Ukončí tvoj ťah a posunie hru ďalšiemu hráčovi'
-              }
-              onClick={() => {
-                if (isDiscarding) {
-                  sound.playClick();
-                  setDiscardMinimized(false);
-                } else {
-                  dispatch({ type: 'END_TURN' });
-                }
-              }}
-            >
-              {isDiscarding
-                ? `Odhoď karty (${discardSelectedIds.length}/${excessHandCount})`
-                : excessHandCount > 0
-                  ? `Ukončiť ťah (−${excessHandCount})`
-                  : 'Ukončiť ťah →'}
-            </button>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={!isMyTurn || view.phase !== 'main'}
+                  title={
+                    excessHandCount > 0
+                      ? `Ukončí ťah a otvorí výber ${excessHandCount} kariet na odhodenie do limitu ${view.config.handLimit}`
+                      : 'Ukončí tvoj ťah a posunie hru ďalšiemu hráčovi'
+                  }
+                  onClick={() => dispatch({ type: 'END_TURN' })}
+                >
+                  {excessHandCount > 0
+                    ? `Ukončiť (−${excessHandCount})`
+                    : 'Ukončiť ťah →'}
+                </button>
+              </>
+            )}
           </div>
         </div>
 
         <div className="hud-zones">
           {/* Tvoj stôl */}
           <div className="zone-table">
+            <div className="mobile-me-stats">
+              <span className="me-stat-pill" title={`Tvoja Sanity: ${me.sanity}/7`}>
+                🕯 <strong>{me.sanity}</strong>
+              </span>
+              <span className="me-stat-pill" title="Body na stole">
+                <strong>{myScore}</strong>b
+              </span>
+              <span className="me-stat-pill" title="Kartové akcie">
+                ⚡<strong>{view.turnState.cardActions}/{view.config.cardActionsPerTurn}</strong>
+              </span>
+              <span
+                className={`me-stat-pill ${myHand.length > view.config.handLimit ? 'me-stat-warn' : ''}`}
+                title="Karty v ruke / limit"
+              >
+                🃏<strong>{myHand.length}/{view.config.handLimit}</strong>
+              </span>
+            </div>
             <div className="zone-label">
               TVOJ STÔL ({me.table.length}){' '}
               <span className="muted">
@@ -1466,7 +1606,20 @@ export const GameScreen: React.FC<GameScreenProps> = ({
                         : ''}
               </span>
             </div>
-            <div className="cards-strip hand-strip">
+            <div
+              className="cards-strip hand-strip"
+              data-hand-bucket={
+                myHand.length >= 9
+                  ? '9'
+                  : myHand.length >= 8
+                    ? '8'
+                    : myHand.length >= 7
+                      ? '7'
+                      : myHand.length >= 6
+                        ? '6'
+                        : '5'
+              }
+            >
               {myHand.length === 0 ? (
                 <div className="zone-empty">Prázdna ruka</div>
               ) : (
@@ -1563,6 +1716,27 @@ export const GameScreen: React.FC<GameScreenProps> = ({
           players={view.players}
           round={view.round}
           onClose={() => setShowNotebook(false)}
+        />
+      )}
+
+      {showLogModal && (
+        <LogModal
+          log={view.log}
+          round={view.round}
+          onClose={() => setShowLogModal(false)}
+        />
+      )}
+
+      {inspectedItem && (
+        <ItemDetailModal
+          item={inspectedItem}
+          canStartCraft={isMyTurn && view.phase === 'main' && !view.turnState.crafted}
+          onStartCraft={() => {
+            sound.playClick();
+            setInspectedItem(null);
+            setMode({ kind: 'craft', selectedIds: [] });
+          }}
+          onClose={() => setInspectedItem(null)}
         />
       )}
 
