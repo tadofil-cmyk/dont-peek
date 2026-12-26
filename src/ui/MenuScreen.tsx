@@ -76,12 +76,12 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({
         ))}
       </div>
 
-      {/* Horné kompaktné ovládanie audia a fullscreen */}
+      {/* Horné minimálne ovládanie audia a fullscreen */}
       <div className="menu-floating-bar">
         {fullscreenSupported && onToggleFullscreen && (
           <button
             type="button"
-            className={`btn btn-sm ${isFullscreen ? 'btn-primary' : 'btn-secondary'}`}
+            className={`btn btn-sm menu-top-btn ${isFullscreen ? 'is-active' : ''}`}
             onClick={() => {
               sound.unlock();
               sound.playClick();
@@ -96,7 +96,7 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({
         )}
         <button
           type="button"
-          className={`btn btn-sm ${!musicEnabled || muted ? 'btn-secondary' : 'btn-safe'}`}
+          className={`btn btn-sm menu-top-btn ${musicEnabled && !muted ? 'is-active' : ''}`}
           onClick={() => {
             sound.unlock();
             sound.playClick();
@@ -109,7 +109,7 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({
         </button>
         <button
           type="button"
-          className={`btn btn-sm ${muted ? 'btn-danger' : 'btn-secondary'}`}
+          className={`btn btn-sm menu-top-btn ${muted ? 'is-muted' : ''}`}
           onClick={() => {
             sound.unlock();
             onToggleMute();
@@ -121,69 +121,54 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({
         </button>
       </div>
 
-      {/* Hlavný landing panel */}
+      {/* Spodný kompaktný panel tlačidiel pod titulkom artworku */}
       <main className="menu-landing">
-        <div className="menu-card comic-box">
-          <div className="menu-card-head">
-            <div className="menu-eyebrow">HOROROVÁ KARTOVÁ HRA • NEPOZERAJ Z OKNA</div>
-            <h1 className="menu-hero-title">DON&apos;T PEEK</h1>
-            <p className="menu-blurb">
-              Zatiahni žalúzie, zbieraj body na stole, vyrábaj nástroje a preži noc — keď
-              dohorí posledná sviečka Sanity, je koniec.
-            </p>
-          </div>
+        <h1 className="sr-only">Don&apos;t Peek</h1>
+        <div className="menu-dock">
+          <button
+            type="button"
+            className="btn menu-cta-play"
+            onClick={act(onNewGame)}
+          >
+            <span>▶ Nová hra</span>
+            <span className="menu-cta-sub">PROTI AI</span>
+          </button>
 
-          <div className="menu-primary-actions">
+          <div className="menu-secondary-grid">
             <button
               type="button"
-              className="btn btn-primary btn-xl menu-cta-play"
-              onClick={act(onNewGame)}
+              className="btn menu-sec-btn"
+              onClick={act(onOpenTutorial)}
             >
-              <span>▶ Nová hra</span>
-              <span className="menu-cta-sub">Proti AI</span>
+              🎓 Tutoriál
             </button>
-
-            <div className="menu-secondary-grid">
-              <button
-                type="button"
-                className="btn btn-safe menu-sec-btn"
-                onClick={act(onOpenTutorial)}
-              >
-                🎓 Tutoriál
-              </button>
-              <button
-                type="button"
-                className="btn btn-secondary menu-sec-btn"
-                onClick={act(onOpenSettings)}
-              >
-                ⚙ Nastavenia
-              </button>
-              <button
-                type="button"
-                className="btn btn-secondary menu-sec-btn"
-                onClick={act(onOpenRules)}
-              >
-                ? Pravidlá
-              </button>
-            </div>
+            <button
+              type="button"
+              className="btn menu-sec-btn"
+              onClick={act(onOpenSettings)}
+            >
+              ⚙ Nastavenia
+            </button>
+            <button
+              type="button"
+              className="btn menu-sec-btn"
+              onClick={act(onOpenRules)}
+            >
+              ? Pravidlá
+            </button>
           </div>
 
-          <div className="menu-online-section">
-            <div className="menu-online-divider">
-              <span>🌐 ONLINE MULTIPLAYER</span>
-            </div>
-            <div className="menu-online-btns">
-              <button type="button" className="btn btn-safe menu-online-btn" onClick={act(onCreateRoom)}>
-                🏠 Vytvoriť miestnosť
-              </button>
-              <button
-                type="button"
-                className="btn btn-secondary menu-online-btn"
-                onClick={act(onJoinRoom)}
-              >
-                🔑 Pripojiť sa kódom
-              </button>
-            </div>
+          <div className="menu-online-btns">
+            <button type="button" className="btn menu-online-btn" onClick={act(onCreateRoom)}>
+              🏠 Vytvoriť miestnosť
+            </button>
+            <button
+              type="button"
+              className="btn menu-online-btn"
+              onClick={act(onJoinRoom)}
+            >
+              🔑 Pripojiť sa kódom
+            </button>
           </div>
 
           <div className="menu-card-footer">
