@@ -280,106 +280,105 @@ export function useMultiplayerRoom(botSpeed: BotSpeed) {
   }, [broadcastLobbyState, fanOutFilteredViews]);
 
   // Vytvoriť novú miestnosť ako Host
-  const createRoom = useCallback(
-    async (hostName: string, hostPortrait = 'player') => {
-      await cleanupChannels(true);
-      const supabase = getSupabaseClient();
-      if (!supabase) {
-        setConnectionStatus('error');
-        setConnectionError('Supabase nie je nakonfigurovaný. Doplň URL a Anon Key.');
-        return false;
-      }
+  const createRoom = useCallback(async () => {
+    await cleanupChannels(true);
+    const supabase = getSupabaseClient();
+    if (!supabase) {
+      setConnectionStatus('error');
+      setConnectionError('Supabase nie je nakonfigurovaný. Doplň URL a Anon Key.');
+      return false;
+    }
 
-      const code = generateRoomCode();
-      const myClientId = clientIdRef.current;
-      const myInboxId = inboxIdRef.current;
-      const auth = new HostAuthority(code, myClientId, hostName, hostPortrait);
-      authorityRef.current = auth;
-      roleRef.current = 'host';
+    const code = generateRoomCode();
+    const myClientId = clientIdRef.current;
+    const myInboxId = inboxIdRef.current;
+    const auth = new HostAuthority(code, myClientId);
+    authorityRef.current = auth;
+    roleRef.current = 'host';
 
-      setRole('host');
-      setRoomCode(code);
-      setConnectionStatus('connecting');
-      setConnectionError(null);
-      setHostDisconnected(false);
-      setLobby(auth.getLobbySnapshot());
-      setView(null);
+    setRole('host');
+    setRoomCode(code);
+    setConnectionStatus('connecting');
+    setConnectionError(null);
+    setHostDisconnected(false);
+    setLobby(auth.getLobbySnapshot());
+    setView(null);
 
-      const ch = supabase.channel(roomChannelName(code), {
-        config: {
-          broadcast: { self: false, ack: false },
-          presence: { key: myClientId },
-        },
-      });
-      roomChannelRef.current = ch;
+    const ch = supabase.channel(roomChannelName(code), {
+      config: {
+        broadcast: { self: false, ack: false },
+        presence: { key: myClientId },
+      },
+    });
+    roomChannelRef.current = ch;
 
-      const syncFromPresence = () => {
-        const state = ch.presenceState<PresenceMeta>();
-        const onlineIds = new Set<string>();
-        const rejoinedDuringPlay: string[] = [];
-        let changed = false;
-        const prevPlayers = auth.getLobbySnapshot().players;
-        for (const metas of Object.values(state)) {
-          for (const meta of metas) {
-            if (!meta?.clientId) continue;
-            onlineIds.add(meta.clientId);
-            if (meta.clientId !== myClientId) {
-              const hadInbox = hostGuestInboxesRef.current.has(meta.clientId);
-              if (meta.inboxId) {
-                ensureGuestInbox(meta.clientId, meta.inboxId);
+    const syncFromPresence = () => {
+      const state = ch.presenceState<PresenceMeta>();
+      const onlineIds = new Set<string>();
+      const rejoinedDuringPlay: string[] = [];
+      let changed = false;
+      const prevPlayers = auth.getLobbySnapshot().players;
+      for (const metas of Object.values(state)) {
+        for (const meta of metas) {
+          if (!meta?.clientId) continue;
+          onlineIds.add(meta.clientId);
+          if (meta.clientId !== myClientId) {
+            const hadInbox = hostGuestInboxesRef.current.has(meta.clientId);
+            if (meta.inboxId) {
+              ensureGuestInbox(meta.clientId, meta.inboxId);
+            }
+            if (auth.getStatus() === 'lobby') {
+              const exists = prevPlayers.some((p) => p.clientId === meta.clientId);
+              if (!exists) {
+                const res = auth.upsertGuest(meta.clientId);
+                if (res.accepted) changed = true;
               }
-              if (auth.getStatus() === 'lobby') {
-                const exists = prevPlayers.some((p) => p.clientId === meta.clientId);
-                if (!exists) {
-                  const res = auth.upsertGuest(meta.clientId, meta.name || 'Hráč', meta.portrait);
-                  if (res.accepted) changed = true;
-                }
-              } else {
-                const prev = prevPlayers.find((p) => p.clientId === meta.clientId);
-                if (prev && (!prev.online || !hadInbox)) {
-                  rejoinedDuringPlay.push(meta.clientId);
-                }
+            } else {
+              const prev = prevPlayers.find((p) => p.clientId === meta.clientId);
+              if (prev && (!prev.online || !hadInbox)) {
+                rejoinedDuringPlay.push(meta.clientId);
               }
             }
           }
         }
-        if (auth.syncOnlineClients(onlineIds) || changed) {
-          broadcastLobbyState();
-        }
-        for (const cid of rejoinedDuringPlay) {
-          sendFilteredViewToGuest(cid);
-        }
-      };
-
-      ch.on('presence', { event: 'sync' }, syncFromPresence);
-      ch.on('presence', { event: 'join' }, syncFromPresence);
-      ch.on('presence', { event: 'leave' }, syncFromPresence);
-
-      ch.on('broadcast', { event: ROOM_EVENTS.LOBBY_SYNC_REQ }, ({ payload }) => {
-        const req = payload as LobbySyncReqPayload | undefined;
-        if (!req || !req.clientId || req.clientId === myClientId) return;
-
-        const res = auth.upsertGuest(req.clientId, req.name, req.portrait);
-        if (!res.accepted) {
-          void ch.send({
-            type: 'broadcast',
-            event: ROOM_EVENTS.JOIN_REJECTED,
-            payload: {
-              targetClientId: req.clientId,
-              reason: res.reason ?? 'Nepodarilo sa pripojiť do miestnosti.',
-            } satisfies JoinRejectedPayload,
-          });
-          return;
-        }
-
-        if (req.inboxId) {
-          ensureGuestInbox(req.clientId, req.inboxId);
-        }
+      }
+      if (auth.syncOnlineClients(onlineIds) || changed) {
         broadcastLobbyState();
-        if (auth.getStatus() === 'playing') {
-          sendFilteredViewToGuest(req.clientId);
-        }
-      });
+      }
+      for (const cid of rejoinedDuringPlay) {
+        sendFilteredViewToGuest(cid);
+      }
+    };
+
+    ch.on('presence', { event: 'sync' }, syncFromPresence);
+    ch.on('presence', { event: 'join' }, syncFromPresence);
+    ch.on('presence', { event: 'leave' }, syncFromPresence);
+
+    ch.on('broadcast', { event: ROOM_EVENTS.LOBBY_SYNC_REQ }, ({ payload }) => {
+      const req = payload as LobbySyncReqPayload | undefined;
+      if (!req || !req.clientId || req.clientId === myClientId) return;
+
+      const res = auth.upsertGuest(req.clientId);
+      if (!res.accepted) {
+        void ch.send({
+          type: 'broadcast',
+          event: ROOM_EVENTS.JOIN_REJECTED,
+          payload: {
+            targetClientId: req.clientId,
+            reason: res.reason ?? 'Nepodarilo sa pripojiť do miestnosti.',
+          } satisfies JoinRejectedPayload,
+        });
+        return;
+      }
+
+      if (req.inboxId) {
+        ensureGuestInbox(req.clientId, req.inboxId);
+      }
+      broadcastLobbyState();
+      if (auth.getStatus() === 'playing') {
+        sendFilteredViewToGuest(req.clientId);
+      }
+    });
 
       ch.on('broadcast', { event: ROOM_EVENTS.PLAYER_ACTION }, ({ payload }) => {
         const msg = payload as PlayerActionPayload | undefined;
@@ -420,8 +419,6 @@ export function useMultiplayerRoom(botSpeed: BotSpeed) {
           try {
             await ch.track({
               clientId: myClientId,
-              name: hostName.trim() || 'Host',
-              portrait: hostPortrait,
               role: 'host',
               inboxId: myInboxId,
               joinedAt: Date.now(),
@@ -441,20 +438,18 @@ export function useMultiplayerRoom(botSpeed: BotSpeed) {
       });
 
       return true;
-    },
-    [
+    }, [
       broadcastLobbyState,
       cleanupChannels,
       ensureGuestInbox,
       fanOutFilteredViews,
       scheduleHostBotIfNeeded,
       sendFilteredViewToGuest,
-    ],
-  );
+    ]);
 
   // Pripojiť sa do existujúcej miestnosti kódom ako Guest
   const joinRoom = useCallback(
-    async (rawCode: string, playerName: string, portrait = 'detective') => {
+    async (rawCode: string) => {
       await cleanupChannels(true);
       const supabase = getSupabaseClient();
       if (!supabase) {
@@ -466,7 +461,6 @@ export function useMultiplayerRoom(botSpeed: BotSpeed) {
       const code = normalizeRoomCode(rawCode);
       const myClientId = clientIdRef.current;
       const myInboxId = inboxIdRef.current;
-      const cleanName = playerName.trim().slice(0, 22) || 'Hráč';
 
       roleRef.current = 'guest';
       lobbyReceivedRef.current = false;
@@ -509,8 +503,6 @@ export function useMultiplayerRoom(botSpeed: BotSpeed) {
           event: ROOM_EVENTS.LOBBY_SYNC_REQ,
           payload: {
             clientId: myClientId,
-            name: cleanName,
-            portrait,
             inboxId: myInboxId,
           } satisfies LobbySyncReqPayload,
         });
@@ -592,8 +584,6 @@ export function useMultiplayerRoom(botSpeed: BotSpeed) {
             try {
               await ch.track({
                 clientId: myClientId,
-                name: cleanName,
-                portrait,
                 role: 'guest',
                 inboxId: myInboxId,
                 joinedAt: Date.now(),

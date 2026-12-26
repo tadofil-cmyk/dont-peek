@@ -1,12 +1,11 @@
 import React, { useState } from 'react';
 import { sound } from '../audio/sound';
-import { BOT_PRESETS } from '../engine/engine';
-import { ASSETS, PortraitIcon } from './art';
+import { ASSETS } from './art';
 
 interface SetupScreenProps {
   muted: boolean;
   onToggleMute: () => void;
-  onStart: (playerCount: number, humanName: string) => void;
+  onStart: (playerCount: number) => void;
   onBack: () => void;
 }
 
@@ -17,9 +16,6 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
   onBack,
 }) => {
   const [playerCount, setPlayerCount] = useState<number>(4);
-  const [humanName, setHumanName] = useState<string>('Detektív');
-
-  const bots = BOT_PRESETS.slice(0, playerCount - 1);
 
   return (
     <div className="menu-screen" style={{ backgroundImage: `url(${ASSETS.menuBg})` }}>
@@ -48,17 +44,6 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
           </button>
         </div>
 
-        <label className="setup-field">
-          <span>Tvoje meno</span>
-          <input
-            type="text"
-            maxLength={22}
-            value={humanName}
-            onChange={(e) => setHumanName(e.target.value)}
-            placeholder="Detektív"
-          />
-        </label>
-
         <div className="setup-field">
           <span>Počet hráčov v dome</span>
           <div className="btn-group">
@@ -79,15 +64,22 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
         </div>
 
         <div className="setup-field">
-          <span>Tvoji súperi (AI)</span>
+          <span>Účastníci noci</span>
           <div className="setup-bots">
-            {bots.map((b) => (
-              <div key={b.name} className="setup-bot-chip">
-                <PortraitIcon id={b.portrait} alive={true} size={40} />
-                <span>{b.name}</span>
+            <div className="setup-bot-chip setup-anon-chip">
+              <span className="anon-avatar" aria-hidden="true">?</span>
+              <span>Hráč 1 (Ty)</span>
+            </div>
+            {Array.from({ length: playerCount - 1 }, (_, i) => (
+              <div key={i} className="setup-bot-chip setup-anon-chip">
+                <span className="anon-avatar" aria-hidden="true">🤖</span>
+                <span>AI Bot {i + 1}</span>
               </div>
             ))}
           </div>
+          <p className="muted setup-anon-note">
+            Postavy sa pridelia náhodne a tajne až pri štarte hry.
+          </p>
         </div>
 
         <button
@@ -97,7 +89,7 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
           onClick={() => {
             sound.unlock();
             sound.playLock();
-            onStart(playerCount, humanName);
+            onStart(playerCount);
           }}
         >
           Vstúpiť do domu (Noc 1)

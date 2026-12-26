@@ -9,7 +9,7 @@ import {
   WINDOW_NAME,
 } from './cards';
 import { DEFAULT_CONFIG, type GameConfig } from './config';
-import { shuffleInPlace, stepRandom } from './rng';
+import { makeRng, shuffleInPlace, stepRandom } from './rng';
 import type {
   Action,
   Card,
@@ -24,29 +24,71 @@ import type {
   WindowCard,
 } from './types';
 
-export interface BotPreset {
+export const PORTRAIT_IDS = ['player', 'detective', 'widow', 'priest', 'guard'] as const;
+export type PortraitId = (typeof PORTRAIT_IDS)[number];
+
+export interface CharacterRole {
+  id: PortraitId;
   name: string;
-  portrait: string;
 }
 
-export const PORTRAIT_IDS = ['player', 'detective', 'widow', 'priest', 'guard'] as const;
-
-export const BOT_PRESETS: BotPreset[] = [
-  { name: 'Detektív Hrubý', portrait: 'detective' },
-  { name: 'Pani Vdova', portrait: 'widow' },
-  { name: 'Kňaz', portrait: 'priest' },
-  { name: 'Nočný strážnik', portrait: 'guard' },
+export const CHARACTER_ROLES: CharacterRole[] = [
+  { id: 'player', name: 'Detektív' },
+  { id: 'detective', name: 'Inšpektor' },
+  { id: 'widow', name: 'Vdova' },
+  { id: 'priest', name: 'Kňaz' },
+  { id: 'guard', name: 'Strážnik' },
 ];
 
-export interface PlayerSlot {
+export const ROLE_NAME_BY_PORTRAIT: Record<PortraitId, string> = {
+  player: 'Detektív',
+  detective: 'Inšpektor',
+  widow: 'Vdova',
+  priest: 'Kňaz',
+  guard: 'Strážnik',
+};
+
+export interface BotPreset {
   name: string;
+  portrait: PortraitId;
+}
+
+export const BOT_PRESETS: BotPreset[] = CHARACTER_ROLES.filter((r) => r.id !== 'player').map(
+  (r) => ({ name: r.name, portrait: r.id }),
+);
+
+export function normalizePortrait(portrait?: string): PortraitId {
+  if (portrait && PORTRAIT_IDS.includes(portrait as PortraitId)) {
+    return portrait as PortraitId;
+  }
+  return 'player';
+}
+
+export function getRoleName(portrait: string): string {
+  if (portrait in ROLE_NAME_BY_PORTRAIT) {
+    return ROLE_NAME_BY_PORTRAIT[portrait as PortraitId];
+  }
+  return ROLE_NAME_BY_PORTRAIT.player;
+}
+
+export function getRemainingBotRoles(takenPortraits: Iterable<string>, count: number): CharacterRole[] {
+  const taken = new Set(takenPortraits);
+  const available = CHARACTER_ROLES.filter((r) => !taken.has(r.id));
+  const result: CharacterRole[] = [];
+  for (let i = 0; i < count; i++) {
+    const role = available[i] ?? CHARACTER_ROLES[i % CHARACTER_ROLES.length];
+    result.push(role);
+  }
+  return result;
+}
+
+export interface PlayerSlot {
   isHuman: boolean;
-  portrait?: string;
+  portrait: string;
 }
 
 export interface CreateGameOptions {
   playerCount?: number;
-  humanName?: string;
   /** Explicitný zoznam hráčov (pre online multiplayer s viacerými ľuďmi a voliteľnými botmi). */
   players?: PlayerSlot[];
   seed?: number;
@@ -226,11 +268,12 @@ export function createGame(options: CreateGameOptions = {}): GameState {
   if (options.players && options.players.length > 0) {
     const trimmed = options.players.slice(0, 5);
     trimmed.forEach((slot, idx) => {
+      const portrait = normalizePortrait(slot.portrait ?? PORTRAIT_IDS[idx % PORTRAIT_IDS.length]);
       players.push({
         id: idx,
-        name: slot.name.trim() || `Hráč ${idx + 1}`,
+        name: getRoleName(portrait),
         isHuman: slot.isHuman,
-        portrait: slot.portrait ?? PORTRAIT_IDS[idx % PORTRAIT_IDS.length],
+        portrait,
         sanity: config.startSanity,
         alive: true,
         hand: [],
@@ -239,43 +282,38 @@ export function createGame(options: CreateGameOptions = {}): GameState {
       });
     });
     // Hra potrebuje minimálne 3 hráčov – chýbajúce miesta doplníme AI botmi
-    let botIdx = 0;
-    while (players.length < 3) {
-      const preset = BOT_PRESETS[botIdx % BOT_PRESETS.length];
-      botIdx += 1;
-      players.push({
-        id: players.length,
-        name: preset.name,
-        isHuman: false,
-        portrait: preset.portrait,
-        sanity: config.startSanity,
-        alive: true,
-        hand: [],
-        table: [],
-        items: [],
-      });
+    if (players.length < 3) {
+      const extraBots = getRemainingBotRoles(
+        players.map((p) => p.portrait),
+        3 - players.length,
+      );
+      for (const role of extraBots) {
+        players.push({
+          id: players.length,
+          name: role.name,
+          isHuman: false,
+          portrait: role.id,
+          sanity: config.startSanity,
+          alive: true,
+          hand: [],
+          table: [],
+          items: [],
+        });
+      }
     }
   } else {
     const count = Math.max(3, Math.min(5, options.playerCount ?? 4));
-    const humanName = (options.humanName ?? 'Detektív').trim() || 'Detektív';
-    players.push({
-      id: 0,
-      name: options.allBots ? 'Bot 0' : humanName,
-      isHuman: !options.allBots,
-      portrait: 'player',
-      sanity: config.startSanity,
-      alive: true,
-      hand: [],
-      table: [],
-      items: [],
-    });
-    for (let i = 1; i < count; i++) {
-      const preset = BOT_PRESETS[(i - 1) % BOT_PRESETS.length];
+    const shuffledRoles = shuffleInPlace(
+      [...CHARACTER_ROLES],
+      makeRng((seed | 0) ^ 0x9e3779b9),
+    );
+    for (let i = 0; i < count; i++) {
+      const role = shuffledRoles[i];
       players.push({
         id: i,
-        name: preset.name,
-        isHuman: false,
-        portrait: preset.portrait,
+        name: role.name,
+        isHuman: i === 0 && !options.allBots,
+        portrait: role.id,
         sanity: config.startSanity,
         alive: true,
         hand: [],

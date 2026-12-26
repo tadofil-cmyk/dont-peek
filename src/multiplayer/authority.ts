@@ -1,6 +1,11 @@
 import { chooseBotAction } from '../ai/bot';
-import { BOT_PRESETS, canPlayerPerformAction, createGame, applyAction, PORTRAIT_IDS } from '../engine/engine';
-import { randomSeed } from '../engine/rng';
+import {
+  applyAction,
+  canPlayerPerformAction,
+  CHARACTER_ROLES,
+  createGame,
+} from '../engine/engine';
+import { makeRng, randomSeed, shuffleInPlace } from '../engine/rng';
 import type { Action, GameState } from '../engine/types';
 import { getPlayerView, type PlayerView } from '../engine/view';
 import type { LobbyPlayer, LobbySnapshot } from './types';
@@ -33,14 +38,14 @@ export class HostAuthority {
   private lobbyVersion = 1;
   private stateVersion = 0;
 
-  constructor(roomCode: string, hostClientId: string, hostName: string, hostPortrait = 'player') {
+  constructor(roomCode: string, hostClientId: string) {
     this.roomCode = roomCode;
     this.hostClientId = hostClientId;
     this.players = [
       {
         clientId: hostClientId,
-        name: hostName.trim() || 'Host',
-        portrait: hostPortrait,
+        name: 'Hráč 1',
+        portrait: null,
         isHost: true,
         online: true,
         playerId: null,
@@ -81,26 +86,21 @@ export class HostAuthority {
     this.lobbyVersion += 1;
   }
 
-  private pickFreePortrait(preferred?: string): string {
-    const used = new Set(this.players.map((p) => p.portrait));
-    if (preferred && PORTRAIT_IDS.includes(preferred as (typeof PORTRAIT_IDS)[number]) && !used.has(preferred)) {
-      return preferred;
-    }
-    const free = PORTRAIT_IDS.find((id) => !used.has(id));
-    return free ?? PORTRAIT_IDS[this.players.length % PORTRAIT_IDS.length];
+  private refreshNeutralLobbySlots(): void {
+    this.players.forEach((p, idx) => {
+      p.portrait = null;
+      p.playerId = null;
+      p.name = `Hráč ${idx + 1}`;
+    });
   }
 
-  upsertGuest(clientId: string, name: string, portrait?: string): UpsertGuestResult {
-    const cleanName = name.trim().slice(0, 22) || 'Hráč';
+  upsertGuest(clientId: string): UpsertGuestResult {
     const existing = this.players.find((p) => p.clientId === clientId);
     if (existing) {
       const wasOffline = !existing.online;
       existing.online = true;
       if (this.status === 'lobby') {
-        existing.name = cleanName;
-        if (portrait && PORTRAIT_IDS.includes(portrait as (typeof PORTRAIT_IDS)[number])) {
-          existing.portrait = portrait;
-        }
+        this.refreshNeutralLobbySlots();
       }
       this.bumpLobby();
       return { accepted: true, reconnected: wasOffline || this.status === 'playing' };
@@ -116,8 +116,8 @@ export class HostAuthority {
 
     this.players.push({
       clientId,
-      name: cleanName,
-      portrait: this.pickFreePortrait(portrait),
+      name: `Hráč ${this.players.length + 1}`,
+      portrait: null,
       isHost: false,
       online: true,
       playerId: null,
@@ -147,6 +147,7 @@ export class HostAuthority {
     const idx = this.players.findIndex((p) => p.clientId === clientId);
     if (idx === -1) return false;
     this.players.splice(idx, 1);
+    this.refreshNeutralLobbySlots();
     this.bumpLobby();
     return true;
   }
@@ -158,7 +159,10 @@ export class HostAuthority {
       this.players = this.players.filter(
         (p) => p.isHost || onlineClientIds.has(p.clientId),
       );
-      if (this.players.length !== before) changed = true;
+      if (this.players.length !== before) {
+        changed = true;
+        this.refreshNeutralLobbySlots();
+      }
     }
     for (const p of this.players) {
       const nextOnline = p.isHost ? true : onlineClientIds.has(p.clientId);
@@ -169,16 +173,6 @@ export class HostAuthority {
     }
     if (changed) this.bumpLobby();
     return changed;
-  }
-
-  updateHostProfile(name: string, portrait?: string): void {
-    const host = this.players.find((p) => p.isHost);
-    if (!host) return;
-    host.name = name.trim().slice(0, 22) || 'Host';
-    if (portrait && PORTRAIT_IDS.includes(portrait as (typeof PORTRAIT_IDS)[number])) {
-      host.portrait = portrait;
-    }
-    this.bumpLobby();
   }
 
   setBotCount(nextBots: number): void {
@@ -221,23 +215,30 @@ export class HostAuthority {
     this.processedRequests = [];
     this.processedRequestSet.clear();
 
-    const slots: Array<{ name: string; isHuman: boolean; portrait: string }> = [];
+    // Náhodné pridelenie unikátnych rolí/postáv všetkým hráčom a botom až pri štarte hry
+    const shuffledRoles = shuffleInPlace(
+      [...CHARACTER_ROLES],
+      makeRng((seed | 0) ^ 0x9e3779b9),
+    );
+    const slots: Array<{ isHuman: boolean; portrait: string }> = [];
+
     this.players.forEach((lp, idx) => {
+      const role = shuffledRoles[idx];
       lp.playerId = idx;
+      lp.portrait = role.id;
+      lp.name = role.name;
       this.clientToPlayerId.set(lp.clientId, idx);
       slots.push({
-        name: lp.name,
         isHuman: true,
-        portrait: lp.portrait,
+        portrait: role.id,
       });
     });
 
     for (let i = 0; i < this.botCount; i++) {
-      const preset = BOT_PRESETS[i % BOT_PRESETS.length];
+      const role = shuffledRoles[this.players.length + i];
       slots.push({
-        name: preset.name,
         isHuman: false,
-        portrait: preset.portrait,
+        portrait: role.id,
       });
     }
 
@@ -258,10 +259,15 @@ export class HostAuthority {
     this.readyClientIds.clear();
     this.processedRequests = [];
     this.processedRequestSet.clear();
-    // V lobby odstránime hráčov, ktorí sa počas hry odpojili
+    // V lobby odstránime hráčov, ktorí sa počas hry odpojili, a resetujeme neutrálne sloty
     this.players = this.players
       .filter((p) => p.isHost || p.online)
-      .map((p) => ({ ...p, playerId: null }));
+      .map((p, idx) => ({
+        ...p,
+        name: `Hráč ${idx + 1}`,
+        portrait: null,
+        playerId: null,
+      }));
     const maxBots = Math.max(0, 5 - this.players.length);
     if (this.botCount > maxBots) this.botCount = maxBots;
     this.bumpLobby();

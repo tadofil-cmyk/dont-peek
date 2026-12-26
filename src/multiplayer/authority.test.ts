@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { getRoleName, PORTRAIT_IDS } from '../engine/engine';
 import { makeRng } from '../engine/rng';
 import { HostAuthority } from './authority';
 import { generateRoomCode, isValidRoomCode, normalizeRoomCode } from './roomCode';
@@ -17,40 +18,73 @@ describe('Room codes', () => {
 });
 
 describe('HostAuthority (authoritative multiplayer engine & filtering)', () => {
-  it('manages lobby seats up to 5 players, rejects overflow and late joiners, allows reconnect', () => {
-    const auth = new HostAuthority('K7MP', 'host-1', 'Alice', 'player');
+  it('keeps lobby anonymous until game start, assigns unique random roles at start, rejects overflow/late joiners, allows reconnect', () => {
+    const auth = new HostAuthority('K7MP', 'host-1');
     expect(auth.canStartGame().ok).toBe(false);
+    expect(auth.getLobbySnapshot().players[0]).toMatchObject({
+      portrait: null,
+      name: 'Hráč 1',
+    });
 
-    expect(auth.upsertGuest('g2', 'Bob', 'detective').accepted).toBe(true);
-    expect(auth.upsertGuest('g3', 'Cyril', 'widow').accepted).toBe(true);
+    expect(auth.upsertGuest('g2').accepted).toBe(true);
+    expect(auth.upsertGuest('g3').accepted).toBe(true);
     expect(auth.canStartGame().ok).toBe(true);
 
-    expect(auth.upsertGuest('g4', 'Dana', 'priest').accepted).toBe(true);
-    expect(auth.upsertGuest('g5', 'Emil', 'guard').accepted).toBe(true);
+    expect(auth.upsertGuest('g4').accepted).toBe(true);
+    expect(auth.upsertGuest('g5').accepted).toBe(true);
+    // V lobby sú všetci hráči neutrálni bez pridelených rolí
+    expect(auth.getLobbySnapshot().players.map((p) => p.name)).toEqual([
+      'Hráč 1',
+      'Hráč 2',
+      'Hráč 3',
+      'Hráč 4',
+      'Hráč 5',
+    ]);
+    expect(auth.getLobbySnapshot().players.every((p) => p.portrait === null)).toBe(true);
+
     // 6. hráč musí byť odmietnutý
-    const sixth = auth.upsertGuest('g6', 'Fero', 'player');
+    const sixth = auth.upsertGuest('g6');
     expect(sixth.accepted).toBe(false);
 
     const started = auth.startGame(42);
     expect(started.ok).toBe(true);
 
+    // Po štarte hry má každý hráč náhodne pridelenú unikátnu rolu a meno podľa roly
+    const assignedPortraits = auth.getLobbySnapshot().players.map((p) => p.portrait);
+    expect(new Set(assignedPortraits).size).toBe(5);
+    for (const lp of auth.getLobbySnapshot().players) {
+      expect(PORTRAIT_IDS).toContain(lp.portrait);
+      expect(lp.name).toBe(getRoleName(lp.portrait!));
+    }
+
     // Nový hráč po štarte hry musí byť odmietnutý
-    const late = auth.upsertGuest('g7', 'Gregor', 'player');
+    const late = auth.upsertGuest('g7');
     expect(late.accepted).toBe(false);
 
-    // Reconnect existujúceho hráča musí prejsť
+    // Reconnect existujúceho hráča musí prejsť a zachovať mu rolu
     auth.removeGuest('g3');
     expect(auth.getLobbySnapshot().players.find((p) => p.clientId === 'g3')?.online).toBe(false);
-    const reconnected = auth.upsertGuest('g3', 'Cyril', 'widow');
+    const reconnected = auth.upsertGuest('g3');
     expect(reconnected.accepted).toBe(true);
     expect(reconnected.reconnected).toBe(true);
     expect(auth.getLobbySnapshot().players.find((p) => p.clientId === 'g3')?.online).toBe(true);
+
+    // Návrat do lobby znova skryje roly a vráti neutrálne sloty
+    auth.returnToLobby();
+    expect(auth.getLobbySnapshot().players.every((p) => p.portrait === null)).toBe(true);
+    expect(auth.getLobbySnapshot().players.map((p) => p.name)).toEqual([
+      'Hráč 1',
+      'Hráč 2',
+      'Hráč 3',
+      'Hráč 4',
+      'Hráč 5',
+    ]);
   });
 
   it('rejects out-of-turn actions and deduplicates repeated requestIds', () => {
-    const auth = new HostAuthority('ABCD', 'c0', 'Alice');
-    auth.upsertGuest('c1', 'Bob');
-    auth.upsertGuest('c2', 'Cyril');
+    const auth = new HostAuthority('ABCD', 'c0');
+    auth.upsertGuest('c1');
+    auth.upsertGuest('c2');
     expect(auth.startGame(100).ok).toBe(true);
 
     const state = auth.getGameState()!;
@@ -78,9 +112,9 @@ describe('HostAuthority (authoritative multiplayer engine & filtering)', () => {
   });
 
   it('strictly filters hidden hands, sneak peek window knowledge, and private logs/events per player', () => {
-    const auth = new HostAuthority('ZXCV', 'c0', 'Alice');
-    auth.upsertGuest('c1', 'Bob');
-    auth.upsertGuest('c2', 'Cyril');
+    const auth = new HostAuthority('ZXCV', 'c0');
+    auth.upsertGuest('c1');
+    auth.upsertGuest('c2');
     auth.startGame(77);
 
     const state = auth.getGameState()!;
@@ -122,11 +156,17 @@ describe('HostAuthority (authoritative multiplayer engine & filtering)', () => {
   });
 
   it('supports mixing human players with AI bots and Host AI takeover for disconnected players', () => {
-    const auth = new HostAuthority('BOTS', 'c0', 'Alice');
-    auth.upsertGuest('c1', 'Bob');
+    const auth = new HostAuthority('BOTS', 'c0');
+    auth.upsertGuest('c1');
     auth.setBotCount(1);
     expect(auth.getTotalSeatCount()).toBe(3);
     expect(auth.startGame(123).ok).toBe(true);
+    // Všetci ľudia aj AI bot majú po štarte unikátne roly bez duplicít
+    const gamePlayers = auth.getGameState()!.players;
+    expect(new Set(gamePlayers.map((p) => p.portrait)).size).toBe(3);
+    const botPlayer = gamePlayers.find((p) => !p.isHuman)!;
+    const humanPortraits = gamePlayers.filter((p) => p.isHuman).map((p) => p.portrait);
+    expect(humanPortraits).not.toContain(botPlayer.portrait);
 
     const rand = makeRng(999);
     // Ak je na ťahu bot, stepBotTurn posunie stav
@@ -165,9 +205,9 @@ describe('HostAuthority (authoritative multiplayer engine & filtering)', () => {
   });
 
   it('syncs end-of-turn discard phase and discarded cards across authoritative host views and supports AI takeover', () => {
-    const auth = new HostAuthority('DISC', 'c0', 'Alice');
-    auth.upsertGuest('c1', 'Bob');
-    auth.upsertGuest('c2', 'Cyril');
+    const auth = new HostAuthority('DISC', 'c0');
+    auth.upsertGuest('c1');
+    auth.upsertGuest('c2');
     expect(auth.startGame(202).ok).toBe(true);
 
     const clients = ['c0', 'c1', 'c2'];
@@ -239,9 +279,9 @@ describe('HostAuthority (authoritative multiplayer engine & filtering)', () => {
   });
 
   it('broadcasts identical simultaneous tie-breaking damage and round summaries to all clients and waits for explicit ready', () => {
-    const auth = new HostAuthority('TIES', 'c0', 'Alice');
-    auth.upsertGuest('c1', 'Bob');
-    auth.upsertGuest('c2', 'Cyril');
+    const auth = new HostAuthority('TIES', 'c0');
+    auth.upsertGuest('c1');
+    auth.upsertGuest('c2');
     expect(auth.startGame(303).ok).toBe(true);
 
     const clients = ['c0', 'c1', 'c2'];
@@ -290,9 +330,9 @@ describe('HostAuthority (authoritative multiplayer engine & filtering)', () => {
       expect(view.players[1].sanity).toBe(2); // 6 - 4
       expect(view.players[2].sanity).toBe(7);
       expect(view.roundResult?.playerSummaries).toEqual([
-        expect.objectContaining({ playerId: 0, name: 'Alice', score: 2, damage: 4, sanityBefore: 7, sanityAfter: 3, isVictim: true }),
-        expect.objectContaining({ playerId: 1, name: 'Bob', score: 2, damage: 4, sanityBefore: 6, sanityAfter: 2, isVictim: true }),
-        expect.objectContaining({ playerId: 2, name: 'Cyril', score: 4, damage: 0, sanityBefore: 7, sanityAfter: 7, isVictim: false }),
+        expect.objectContaining({ playerId: 0, name: state.players[0].name, score: 2, damage: 4, sanityBefore: 7, sanityAfter: 3, isVictim: true }),
+        expect.objectContaining({ playerId: 1, name: state.players[1].name, score: 2, damage: 4, sanityBefore: 6, sanityAfter: 2, isVictim: true }),
+        expect.objectContaining({ playerId: 2, name: state.players[2].name, score: 4, damage: 0, sanityBefore: 7, sanityAfter: 7, isVictim: false }),
       ]);
       // Tajné ruky súperov ostávajú aj pri súhrne skryté
       for (const p of view.players) {

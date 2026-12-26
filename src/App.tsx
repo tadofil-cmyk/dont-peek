@@ -31,10 +31,7 @@ export const App: React.FC = () => {
   const fullscreen = useFullscreen();
 
   // Lokálny Singleplayer (proti AI)
-  const [lastSetup, setLastSetup] = useState<{ count: number; name: string }>({
-    count: 4,
-    name: 'Detektív',
-  });
+  const [lastSetupCount, setLastSetupCount] = useState<number>(4);
   const [gameState, setGameState] = useState<GameState | null>(null);
   const [gameKey, setGameKey] = useState(1);
 
@@ -92,11 +89,10 @@ export const App: React.FC = () => {
     }));
   }
 
-  function startNewGame(playerCount: number, humanName: string) {
-    setLastSetup({ count: playerCount, name: humanName });
+  function startNewGame(playerCount: number) {
+    setLastSetupCount(playerCount);
     const next = createGame({
       playerCount,
-      humanName,
       seed: randomSeed(),
     });
     setGameState(next);
@@ -207,7 +203,7 @@ export const App: React.FC = () => {
               onToggleMute={toggleMute}
               onToggleMusic={toggleMusic}
               onChangeAmbientVolume={changeAmbientVolume}
-              onPlayAgain={() => startNewGame(lastSetup.count, lastSetup.name)}
+              onPlayAgain={() => startNewGame(lastSetupCount)}
               onMenu={() => setScreen('menu')}
               onOpenRules={() => setShowRules(true)}
               onOpenTutorial={() => setShowTutorial(true)}

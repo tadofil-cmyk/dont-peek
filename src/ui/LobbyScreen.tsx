@@ -1,6 +1,5 @@
 import React, { useMemo, useState } from 'react';
 import { sound } from '../audio/sound';
-import { BOT_PRESETS, PORTRAIT_IDS } from '../engine/engine';
 import {
   buildRoomShareUrl,
   isValidRoomCode,
@@ -12,7 +11,7 @@ import {
   saveSupabaseOverride,
 } from '../multiplayer/supabaseClient';
 import type { MultiplayerSessionState } from '../multiplayer/useMultiplayerRoom';
-import { ASSETS, PortraitIcon } from './art';
+import { ASSETS } from './art';
 
 export type LobbyEntryMode = 'create' | 'join';
 
@@ -23,30 +22,12 @@ interface LobbyScreenProps {
   session: MultiplayerSessionState;
   onToggleMute: () => void;
   onSwitchMode: (mode: LobbyEntryMode) => void;
-  onCreateRoom: (name: string, portrait: string) => Promise<boolean>;
-  onJoinRoom: (code: string, name: string, portrait: string) => Promise<boolean>;
+  onCreateRoom: () => Promise<boolean>;
+  onJoinRoom: (code: string) => Promise<boolean>;
   onLeaveRoom: () => Promise<void>;
   onSetBotCount: (count: number) => void;
   onStartGame: () => { ok: boolean; reason?: string };
   onBackToMenu: () => void;
-}
-
-const NAME_STORAGE_KEY = 'dont-peek-player-name-v1';
-
-const PORTRAIT_LABELS: Record<string, string> = {
-  player: 'Detektív',
-  detective: 'Inšpektor',
-  widow: 'Vdova',
-  priest: 'Kňaz',
-  guard: 'Strážnik',
-};
-
-function loadSavedName(): string {
-  try {
-    return localStorage.getItem(NAME_STORAGE_KEY) || 'Detektív';
-  } catch {
-    return 'Detektív';
-  }
 }
 
 export const LobbyScreen: React.FC<LobbyScreenProps> = ({
@@ -63,8 +44,6 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   onStartGame,
   onBackToMenu,
 }) => {
-  const [playerName, setPlayerName] = useState<string>(() => loadSavedName());
-  const [portrait, setPortrait] = useState<string>(entryMode === 'create' ? 'player' : 'detective');
   const [codeInput, setCodeInput] = useState<string>(() => normalizeRoomCode(initialRoomCode));
   const [copyFeedback, setCopyFeedback] = useState<string | null>(null);
   const [startError, setStartError] = useState<string | null>(null);
@@ -82,15 +61,6 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   const lobby = session.lobby;
   const isHost = session.role === 'host';
   const configured = supaConfig.source !== 'none';
-
-  function persistName(next: string) {
-    setPlayerName(next);
-    try {
-      localStorage.setItem(NAME_STORAGE_KEY, next);
-    } catch {
-      // ignore
-    }
-  }
 
   function flashCopy(msg: string) {
     setCopyFeedback(msg);
@@ -151,11 +121,11 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
     sound.playLock();
     setStartError(null);
     if (entryMode === 'create') {
-      await onCreateRoom(playerName, portrait);
+      await onCreateRoom();
     } else {
       const clean = normalizeRoomCode(codeInput);
       if (!isValidRoomCode(clean)) return;
-      await onJoinRoom(clean, playerName, portrait);
+      await onJoinRoom(clean);
     }
   }
 
@@ -164,7 +134,6 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   const totalSeats = humanCount + botCount;
   const maxBots = Math.max(0, 5 - humanCount);
   const canStart = isHost && totalSeats >= 3 && totalSeats <= 5;
-  const previewBots = BOT_PRESETS.slice(0, botCount);
 
   return (
     <div className="menu-screen" style={{ backgroundImage: `url(${ASSETS.menuBg})` }}>
@@ -305,38 +274,9 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
               </label>
             )}
 
-            <label className="setup-field">
-              <span>Tvoje meno</span>
-              <input
-                type="text"
-                maxLength={22}
-                value={playerName}
-                onChange={(e) => persistName(e.target.value)}
-                placeholder="Detektív"
-                required
-              />
-            </label>
-
-            <div className="setup-field">
-              <span>Vyber si postavu</span>
-              <div className="portrait-picker">
-                {PORTRAIT_IDS.map((pid) => (
-                  <button
-                    key={pid}
-                    type="button"
-                    className={`portrait-option ${portrait === pid ? 'portrait-selected' : ''}`}
-                    onClick={() => {
-                      sound.playCard();
-                      setPortrait(pid);
-                    }}
-                    title={PORTRAIT_LABELS[pid]}
-                  >
-                    <PortraitIcon id={pid} alive={true} size={40} />
-                    <span>{PORTRAIT_LABELS[pid]}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
+            <p className="muted setup-anon-note">
+              Všetci hráči vstupujú anonymne — postavy sa náhodne pridelia až pri štarte hry.
+            </p>
 
             <button
               type="submit"
@@ -344,7 +284,6 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
               style={{ width: '100%', marginTop: 10 }}
               disabled={
                 !configured ||
-                !playerName.trim() ||
                 (entryMode === 'join' && !isValidRoomCode(codeInput))
               }
             >
@@ -439,13 +378,13 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
             <div className="setup-field" style={{ marginTop: 12 }}>
               <span>Hráči v miestnosti ({totalSeats}/5 • min 3)</span>
               <div className="lobby-roster">
-                {lobby.players.map((p) => {
+                {lobby.players.map((p, idx) => {
                   const isMe = p.clientId === session.clientId;
                   return (
                     <div key={p.clientId} className="lobby-player-row">
                       <div className="lobby-player-left">
-                        <PortraitIcon id={p.portrait} alive={true} size={36} />
-                        <span className="lobby-player-name">{p.name}</span>
+                        <span className="anon-avatar" aria-hidden="true">?</span>
+                        <span className="lobby-player-name">Hráč {idx + 1}</span>
                         {p.isHost && <span className="lobby-badge badge-host">HOST</span>}
                         {isMe && <span className="lobby-badge badge-me">TY</span>}
                       </div>
@@ -456,17 +395,20 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                   );
                 })}
 
-                {previewBots.map((b, idx) => (
+                {Array.from({ length: botCount }, (_, idx) => (
                   <div key={`bot-${idx}`} className="lobby-player-row lobby-bot-row">
                     <div className="lobby-player-left">
-                      <PortraitIcon id={b.portrait} alive={true} size={36} />
-                      <span className="lobby-player-name">{b.name}</span>
+                      <span className="anon-avatar" aria-hidden="true">🤖</span>
+                      <span className="lobby-player-name">AI Bot {idx + 1}</span>
                       <span className="lobby-badge badge-bot">AI BOT</span>
                     </div>
                     <span className="muted">riadi Host</span>
                   </div>
                 ))}
               </div>
+              <p className="muted setup-anon-note">
+                Roly a postavy sa pridelia náhodne až pri spustení hry.
+              </p>
             </div>
 
             {isHost && (

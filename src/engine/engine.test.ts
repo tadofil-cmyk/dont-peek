@@ -8,7 +8,15 @@ import {
   sumPoints,
   validRecipes,
 } from './cards';
-import { applyAction, canCraft, canPerformAction, craftItem, createGame } from './engine';
+import {
+  applyAction,
+  canCraft,
+  canPerformAction,
+  craftItem,
+  createGame,
+  getRoleName,
+  PORTRAIT_IDS,
+} from './engine';
 import { makeRng } from './rng';
 import type { Card, GameState } from './types';
 import { getPlayerView } from './view';
@@ -926,5 +934,19 @@ describe("Don't Peek – rules engine", () => {
     ];
     const actOver = chooseBotAction(getPlayerView(sOver, bot3.id), makeRng(17));
     expect(actOver).toEqual({ type: 'DISCARD_EXCESS', cardIds: ['b2'] });
+  });
+
+  it('assigns random unique role/character identities to all players at game start', () => {
+    const s = createGame({ playerCount: 4, seed: 99 });
+    const portraits = s.players.map((p) => p.portrait);
+    expect(new Set(portraits).size).toBe(4);
+    for (const p of s.players) {
+      expect(PORTRAIT_IDS).toContain(p.portrait);
+      expect(p.name).toBe(getRoleName(p.portrait));
+    }
+
+    const sAlt = createGame({ playerCount: 4, seed: 2026 });
+    expect(new Set(sAlt.players.map((p) => p.portrait)).size).toBe(4);
+    expect(sAlt.players.map((p) => p.portrait)).not.toEqual(portraits);
   });
 });

@@ -5,8 +5,10 @@ export type MultiplayerRole = 'host' | 'guest';
 
 export interface LobbyPlayer {
   clientId: string;
+  /** Neutrálne označenie v lobby (napr. Hráč 1) pred štartom; po štarte priradená rola. */
   name: string;
-  portrait: string;
+  /** Priradená postava – v lobby vždy null, náhodne sa pridelí až pri štarte hry. */
+  portrait: string | null;
   isHost: boolean;
   online: boolean;
   /** Index hráča v engine.ts (0..4) po spustení hry, v lobby je null. */
@@ -28,8 +30,6 @@ export interface LobbySnapshot {
 
 export interface PresenceMeta {
   clientId: string;
-  name: string;
-  portrait: string;
   role: MultiplayerRole;
   inboxId: string;
   joinedAt: number;
@@ -37,8 +37,6 @@ export interface PresenceMeta {
 
 export interface LobbySyncReqPayload {
   clientId: string;
-  name: string;
-  portrait: string;
   inboxId: string;
 }
 
