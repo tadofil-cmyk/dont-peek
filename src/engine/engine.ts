@@ -655,6 +655,9 @@ export function canPerformAction(state: GameState, action: Action): string | nul
   }
 
   if (state.phase === 'discard') {
+    if (action.type === 'CANCEL_DISCARD') {
+      return null;
+    }
     const required = Math.max(0, player.hand.length - state.config.handLimit);
     if (action.type !== 'DISCARD_EXCESS') {
       return `Máš v ruke viac ako ${state.config.handLimit} kariet – vyber ${required} ${
@@ -760,6 +763,8 @@ export function canPerformAction(state: GameState, action: Action): string | nul
       return null;
     case 'DISCARD_EXCESS':
       return 'Teraz nemusíš odhadzovať prebytočné karty.';
+    case 'CANCEL_DISCARD':
+      return 'Nie si vo fáze odhadzovania.';
   }
 }
 
@@ -800,6 +805,11 @@ export function applyAction(state: GameState, action: Action): GameState {
       pushEvent(s, { type: 'draw', player: player.id, source: 'market', card: taken }, 'all');
       return s;
     }
+  }
+
+  if (s.phase === 'discard' && action.type === 'CANCEL_DISCARD') {
+    s.phase = 'main';
+    return s;
   }
 
   if (s.phase === 'discard' && action.type === 'DISCARD_EXCESS') {
@@ -1150,5 +1160,7 @@ export function applyAction(state: GameState, action: Action): GameState {
       advanceAfterTurn(s);
       return s;
     }
+    case 'CANCEL_DISCARD':
+      return s;
   }
 }

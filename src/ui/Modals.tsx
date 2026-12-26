@@ -412,6 +412,7 @@ export const DiscardExcessModal: React.FC<{
   submitting?: boolean;
   onToggleCard: (cardId: string) => void;
   onConfirm: () => void;
+  onCancel?: () => void;
   onMinimize: () => void;
 }> = ({
   hand,
@@ -420,6 +421,7 @@ export const DiscardExcessModal: React.FC<{
   submitting = false,
   onToggleCard,
   onConfirm,
+  onCancel,
   onMinimize,
 }) => {
   const requiredCount = Math.max(0, hand.length - handLimit);
@@ -501,6 +503,17 @@ export const DiscardExcessModal: React.FC<{
         </div>
 
         <div className="discard-modal-footer">
+          {onCancel && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-lg"
+              disabled={submitting}
+              onClick={onCancel}
+              title="Zrušiť odhadzovanie a vrátiť sa k akciám v tomto ťahu"
+            >
+              ← Späť na akcie
+            </button>
+          )}
           <button
             type="button"
             className={`btn btn-lg discard-confirm-btn ${isReady ? 'btn-danger' : 'btn-secondary'}`}

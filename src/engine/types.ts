@@ -183,4 +183,5 @@ export type Action =
   | { type: 'USE_AXE'; itemId: string; mode: 'breakBarricade'; target: number }
   | { type: 'END_TURN' }
   | { type: 'DISCARD_EXCESS'; cardIds: string[] }
+  | { type: 'CANCEL_DISCARD' }
   | { type: 'NEXT_ROUND' };

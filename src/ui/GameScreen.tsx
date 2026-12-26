@@ -394,6 +394,14 @@ export const GameScreen: React.FC<GameScreenProps> = ({
     dispatch({ type: 'DISCARD_EXCESS', cardIds: discardSelectedIds });
   }
 
+  function cancelDiscard() {
+    if (!isDiscarding || discardSubmitting) return;
+    sound.playClick();
+    setDiscardSelectedIds([]);
+    setDiscardMinimized(false);
+    dispatch({ type: 'CANCEL_DISCARD' });
+  }
+
   function toggleCraftCard(card: Card) {
     if (mode.kind !== 'craft') return;
     if (!isCraftableCard(card)) {
@@ -1168,6 +1176,15 @@ export const GameScreen: React.FC<GameScreenProps> = ({
                     ✓ Potvrdiť odhodenie
                   </button>
                 )}
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  disabled={discardSubmitting}
+                  onClick={cancelDiscard}
+                  title="Zrušiť odhadzovanie a vrátiť sa k akciám v tomto ťahu"
+                >
+                  ← Späť na akcie
+                </button>
               </div>
             </div>
           )}
@@ -1531,6 +1548,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
           submitting={discardSubmitting}
           onToggleCard={toggleDiscardCard}
           onConfirm={confirmDiscardExcess}
+          onCancel={cancelDiscard}
           onMinimize={() => {
             sound.playClick();
             setDiscardMinimized(true);
