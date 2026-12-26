@@ -13,6 +13,7 @@ import { RulesModal, SettingsModal } from './ui/Modals';
 import { useFullscreen } from './ui/fullscreen';
 import { loadSettings, saveSettings, type UserSettings } from './ui/settings';
 import { SetupScreen } from './ui/SetupScreen';
+import { TutorialModal } from './ui/TutorialModal';
 
 type Screen = 'menu' | 'setup' | 'lobby' | 'game';
 
@@ -24,6 +25,7 @@ export const App: React.FC = () => {
   );
   const [settings, setSettings] = useState<UserSettings>(() => loadSettings());
   const [showRules, setShowRules] = useState(false);
+  const [showTutorial, setShowTutorial] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [rotateHintDismissed, setRotateHintDismissed] = useState(false);
   const fullscreen = useFullscreen();
@@ -70,6 +72,24 @@ export const App: React.FC = () => {
       }
       return { ...prev, muted: nextMuted };
     });
+  }
+
+  function toggleMusic() {
+    setSettings((prev) => {
+      const nextMusic = !prev.musicEnabled;
+      if (nextMusic && !prev.muted) {
+        sound.unlock();
+      }
+      return { ...prev, musicEnabled: nextMusic };
+    });
+  }
+
+  function changeAmbientVolume(volume: number) {
+    setSettings((prev) => ({
+      ...prev,
+      ambientVolume: Math.max(0, Math.min(1, volume)),
+      musicEnabled: volume > 0 ? true : prev.musicEnabled,
+    }));
   }
 
   function startNewGame(playerCount: number, humanName: string) {
@@ -119,9 +139,12 @@ export const App: React.FC = () => {
           fullscreenSupported={fullscreen.supported}
           onToggleFullscreen={fullscreen.toggleFullscreen}
           onToggleMute={toggleMute}
+          onToggleMusic={toggleMusic}
+          onChangeAmbientVolume={changeAmbientVolume}
           onPlayAgain={mp.playAgainOnline}
           onMenu={() => void handleExitOnlineToMenu()}
           onOpenRules={() => setShowRules(true)}
+          onOpenTutorial={() => setShowTutorial(true)}
           onOpenSettings={() => setShowSettings(true)}
         />
       ) : (
@@ -129,11 +152,14 @@ export const App: React.FC = () => {
           {screen === 'menu' && (
             <MenuScreen
               muted={settings.muted}
+              musicEnabled={settings.musicEnabled}
               isFullscreen={fullscreen.isFullscreen}
               fullscreenSupported={fullscreen.supported}
               onToggleFullscreen={fullscreen.toggleFullscreen}
               onToggleMute={toggleMute}
+              onToggleMusic={toggleMusic}
               onNewGame={() => setScreen('setup')}
+              onOpenTutorial={() => setShowTutorial(true)}
               onCreateRoom={() => openOnlineLobby('create')}
               onJoinRoom={() => openOnlineLobby('join')}
               onOpenRules={() => setShowRules(true)}
@@ -179,9 +205,12 @@ export const App: React.FC = () => {
               fullscreenSupported={fullscreen.supported}
               onToggleFullscreen={fullscreen.toggleFullscreen}
               onToggleMute={toggleMute}
+              onToggleMusic={toggleMusic}
+              onChangeAmbientVolume={changeAmbientVolume}
               onPlayAgain={() => startNewGame(lastSetup.count, lastSetup.name)}
               onMenu={() => setScreen('menu')}
               onOpenRules={() => setShowRules(true)}
+              onOpenTutorial={() => setShowTutorial(true)}
               onOpenSettings={() => setShowSettings(true)}
             />
           )}
@@ -189,6 +218,12 @@ export const App: React.FC = () => {
       )}
 
       {showRules && <RulesModal onClose={() => setShowRules(false)} />}
+      {showTutorial && (
+        <TutorialModal
+          onClose={() => setShowTutorial(false)}
+          onStartGame={screen === 'menu' ? () => setScreen('setup') : undefined}
+        />
+      )}
       {showSettings && (
         <SettingsModal
           settings={settings}

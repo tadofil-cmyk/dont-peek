@@ -69,9 +69,12 @@ interface GameScreenProps {
   fullscreenSupported?: boolean;
   onToggleFullscreen?: () => void;
   onToggleMute: () => void;
+  onToggleMusic: () => void;
+  onChangeAmbientVolume: (volume: number) => void;
   onPlayAgain: () => void;
   onMenu: () => void;
   onOpenRules: () => void;
+  onOpenTutorial: () => void;
   onOpenSettings: () => void;
 }
 
@@ -114,13 +117,17 @@ export const GameScreen: React.FC<GameScreenProps> = ({
   fullscreenSupported = false,
   onToggleFullscreen,
   onToggleMute,
+  onToggleMusic,
+  onChangeAmbientVolume,
   onPlayAgain,
   onMenu,
   onOpenRules,
+  onOpenTutorial,
   onOpenSettings,
 }) => {
   const [game, setGame] = useState<GameState | null>(initialState ?? null);
   const [mode, setMode] = useState<PendingMode>({ kind: 'none' });
+  const [showGameMenu, setShowGameMenu] = useState(false);
   const [showNotebook, setShowNotebook] = useState(false);
   const [showLogModal, setShowLogModal] = useState(false);
   const [inspectedItem, setInspectedItem] = useState<ItemType | null>(null);
@@ -183,6 +190,15 @@ export const GameScreen: React.FC<GameScreenProps> = ({
   );
 
   useEffect(() => () => clearBlindTimers(), [clearBlindTimers]);
+
+  useEffect(() => {
+    if (!showGameMenu) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowGameMenu(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [showGameMenu]);
 
   const view: PlayerView = useMemo(() => {
     if (remoteView) return remoteView;
@@ -671,90 +687,19 @@ export const GameScreen: React.FC<GameScreenProps> = ({
         <div className="top-bar-right">
           <button
             type="button"
-            className={`btn btn-sm ${settings.muted ? 'btn-danger' : 'btn-secondary'}`}
-            onClick={onToggleMute}
-            title={settings.muted ? 'Zapnúť hudbu a zvuky' : 'Stíšiť zvuk (Mute)'}
-          >
-            <span>{settings.muted ? '🔇' : '🔊'}</span>
-            <span className="btn-label"> {settings.muted ? 'Stíšené' : 'Zvuk'}</span>
-          </button>
-          {fullscreenSupported && onToggleFullscreen && (
-            <button
-              type="button"
-              className={`btn btn-sm ${isFullscreen ? 'btn-primary' : 'btn-secondary'}`}
-              onClick={() => {
-                sound.unlock();
-                sound.playClick();
-                onToggleFullscreen();
-              }}
-              title={isFullscreen ? 'Ukončiť celú obrazovku' : 'Celá obrazovka (Fullscreen)'}
-              aria-label={isFullscreen ? 'Ukončiť celú obrazovku' : 'Celá obrazovka'}
-            >
-              <span>{isFullscreen ? '🗗' : '⛶'}</span>
-              <span className="btn-label"> {isFullscreen ? 'Okno' : 'Celá obr.'}</span>
-            </button>
-          )}
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm mobile-log-btn"
+            className={`btn btn-sm game-menu-trigger ${showGameMenu ? 'btn-primary' : 'btn-secondary'}`}
             onClick={() => {
+              sound.unlock();
               sound.playClick();
-              setShowLogModal(true);
+              setShowGameMenu((v) => !v);
             }}
-            title="Záznam noci"
-            aria-label="Záznam noci"
+            aria-haspopup="dialog"
+            aria-expanded={showGameMenu}
+            title="Menu hry, zvuk, tutoriál, pravidlá a nastavenia"
           >
-            <span>📜</span>
+            <span aria-hidden="true">☰</span>
+            <span> Menu</span>
           </button>
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            onClick={() => {
-              sound.playClick();
-              setShowNotebook(true);
-            }}
-            title="Detektívny zápisník"
-          >
-            <span>📓</span>
-            <span className="btn-label"> Zápisník</span>
-          </button>
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            onClick={() => {
-              sound.playClick();
-              onOpenRules();
-            }}
-            title="Pravidlá hry"
-          >
-            <span>?</span>
-            <span className="btn-label"> Pravidlá</span>
-          </button>
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            onClick={() => {
-              sound.playClick();
-              onOpenSettings();
-            }}
-            title="Nastavenia"
-          >
-            <span>⚙</span>
-            <span className="btn-label"> Nastavenia</span>
-          </button>
-          <button
-            type="button"
-            className="btn btn-ghost btn-sm"
-            onClick={() => {
-              sound.playClick();
-              onMenu();
-            }}
-          >
-            Menu
-          </button>
-          <span className="top-version-pill" aria-label="App version">
-            v{APP_VERSION}
-          </span>
         </div>
       </header>
 
@@ -1707,6 +1652,162 @@ export const GameScreen: React.FC<GameScreenProps> = ({
             setDiscardMinimized(true);
           }}
         />
+      )}
+
+      {showGameMenu && (
+        <div
+          className="modal-backdrop game-menu-backdrop"
+          onClick={() => setShowGameMenu(false)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Menu hry"
+        >
+          <div className="modal-box comic-box game-menu-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header game-menu-header">
+              <div className="game-menu-title-group">
+                <h2>MENU HRY</h2>
+                <span className="game-menu-ver">v{APP_VERSION}</span>
+              </div>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => {
+                  sound.playClick();
+                  setShowGameMenu(false);
+                }}
+                aria-label="Zavrieť menu"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="game-menu-audio">
+              <div className="game-menu-audio-toggles">
+                <button
+                  type="button"
+                  className={`btn btn-sm ${settings.muted ? 'btn-danger' : 'btn-safe'}`}
+                  onClick={() => {
+                    sound.unlock();
+                    onToggleMute();
+                  }}
+                >
+                  {settings.muted ? '🔇 Zvuk: Stíšené' : '🔊 Zvuk: Zapnutý'}
+                </button>
+                <button
+                  type="button"
+                  className={`btn btn-sm ${!settings.musicEnabled || settings.muted ? 'btn-secondary' : 'btn-primary'}`}
+                  onClick={() => {
+                    sound.unlock();
+                    sound.playClick();
+                    onToggleMusic();
+                  }}
+                >
+                  {settings.musicEnabled ? '🎵 Hudba: Zapnutá' : '🎶 Hudba: Vypnutá'}
+                </button>
+              </div>
+              <label className="game-menu-slider">
+                <span>Hudba a dážď: {Math.round(settings.ambientVolume * 100)} %</span>
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  disabled={settings.muted}
+                  value={settings.ambientVolume}
+                  onChange={(e) => {
+                    sound.unlock();
+                    onChangeAmbientVolume(Number(e.target.value));
+                  }}
+                />
+              </label>
+            </div>
+
+            <div className="game-menu-grid">
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => {
+                  sound.playClick();
+                  setShowGameMenu(false);
+                  setShowNotebook(true);
+                }}
+              >
+                📓 Detektívny zápisník
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => {
+                  sound.playClick();
+                  setShowGameMenu(false);
+                  setShowLogModal(true);
+                }}
+              >
+                📜 Záznam noci
+              </button>
+              <button
+                type="button"
+                className="btn btn-safe"
+                onClick={() => {
+                  sound.playClick();
+                  setShowGameMenu(false);
+                  onOpenTutorial();
+                }}
+              >
+                🎓 Tutoriál
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => {
+                  sound.playClick();
+                  setShowGameMenu(false);
+                  onOpenRules();
+                }}
+              >
+                ? Pravidlá hry
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => {
+                  sound.playClick();
+                  setShowGameMenu(false);
+                  onOpenSettings();
+                }}
+              >
+                ⚙ Nastavenia
+              </button>
+              {fullscreenSupported && onToggleFullscreen && (
+                <button
+                  type="button"
+                  className={`btn ${isFullscreen ? 'btn-primary' : 'btn-secondary'}`}
+                  onClick={() => {
+                    sound.unlock();
+                    sound.playClick();
+                    onToggleFullscreen();
+                  }}
+                >
+                  {isFullscreen ? '🗗 Okno (Fullscreen vyp.)' : '⛶ Celá obrazovka'}
+                </button>
+              )}
+            </div>
+
+            <div className="game-menu-footer">
+              <button
+                type="button"
+                className="btn btn-danger game-menu-leave"
+                onClick={() => {
+                  sound.playClick();
+                  setShowGameMenu(false);
+                  onMenu();
+                }}
+              >
+                🚪 {multiplayer ? 'Opustiť miestnosť' : 'Odísť do hlavného menu'}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {showNotebook && (

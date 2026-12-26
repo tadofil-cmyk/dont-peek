@@ -4,24 +4,32 @@ import { ASSETS } from './art';
 
 interface MenuScreenProps {
   muted: boolean;
+  musicEnabled: boolean;
   isFullscreen?: boolean;
   fullscreenSupported?: boolean;
   onToggleFullscreen?: () => void;
   onToggleMute: () => void;
+  onToggleMusic: () => void;
   onNewGame: () => void;
+  onOpenTutorial: () => void;
   onCreateRoom: () => void;
   onJoinRoom: () => void;
   onOpenRules: () => void;
   onOpenSettings: () => void;
 }
 
+const DUST_PARTICLES = Array.from({ length: 9 }, (_, i) => i + 1);
+
 export const MenuScreen: React.FC<MenuScreenProps> = ({
   muted,
+  musicEnabled,
   isFullscreen = false,
   fullscreenSupported = false,
   onToggleFullscreen,
   onToggleMute,
+  onToggleMusic,
   onNewGame,
+  onOpenTutorial,
   onCreateRoom,
   onJoinRoom,
   onOpenRules,
@@ -50,94 +58,25 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({
 
   return (
     <div className="menu-screen menu-screen-fullscreen">
-      {/* 16:9 vrstva presne zarovnaná s cover mierkou, aby hotspoty vždy sedeli na tlačidlách v obrázku */}
-      <div className="menu-stage">
+      {/* Atmosférické pozadie s jemnou animáciou */}
+      <div className="menu-backdrop-art" aria-hidden="true">
         <img
           src={ASSETS.menuBg}
-          alt="Don't Peek – hlavné menu"
-          className="menu-bg-img"
+          alt=""
+          className="menu-backdrop-img"
           draggable={false}
         />
-
-        <button
-          type="button"
-          className="menu-hotspot menu-hotspot-new"
-          aria-label="Nová hra"
-          title="Nová hra"
-          onClick={act(onNewGame)}
-        >
-          <span className="sr-only">Nová hra</span>
-        </button>
-
-        <button
-          type="button"
-          className="menu-hotspot menu-hotspot-settings"
-          aria-label="Nastavenia"
-          title="Nastavenia"
-          onClick={act(onOpenSettings)}
-        >
-          <span className="sr-only">Nastavenia</span>
-        </button>
-
-        <button
-          type="button"
-          className="menu-hotspot menu-hotspot-exit"
-          aria-label="Koniec"
-          title="Koniec"
-          onClick={act(() => setConfirmExit(true))}
-        >
-          <span className="sr-only">Koniec</span>
-        </button>
+      </div>
+      <div className="menu-vignette-pulse" aria-hidden="true" />
+      <div className="menu-lamp-flicker" aria-hidden="true" />
+      <div className="rain-layer menu-rain" aria-hidden="true" />
+      <div className="menu-dust-layer" aria-hidden="true">
+        {DUST_PARTICLES.map((idx) => (
+          <span key={idx} className={`menu-dust menu-dust-${idx}`} />
+        ))}
       </div>
 
-      <div className="rain-layer menu-rain" />
-
-      {/* Desktop online multiplayer dock (v spodnej časti obrazovky, neprekrýva 16:9 hotspoty) */}
-      <div className="menu-online-dock comic-box">
-        <span className="menu-online-label">🌐 ONLINE MULTIPLAYER</span>
-        <div className="menu-online-actions">
-          <button type="button" className="btn btn-safe" onClick={act(onCreateRoom)}>
-            🏠 Vytvoriť miestnosť
-          </button>
-          <button type="button" className="btn btn-primary" onClick={act(onJoinRoom)}>
-            🔑 Pripojiť sa kódom
-          </button>
-        </div>
-      </div>
-
-      {/* Mobilné dotykové menu pre portrét / úzke obrazovky, kde sa 16:9 hotspoty orezávajú */}
-      <div className="menu-mobile-overlay">
-        <div className="menu-mobile-card comic-box">
-          <div className="menu-tagline">NEPOZERAJ Z OKNA</div>
-          <h1 className="game-title">DON&apos;T PEEK</h1>
-          <div className="menu-buttons">
-            <button type="button" className="btn btn-primary btn-xl" onClick={act(onNewGame)}>
-              Nová hra (proti AI)
-            </button>
-            <div className="menu-mobile-divider">ONLINE MULTIPLAYER</div>
-            <button type="button" className="btn btn-safe btn-lg" onClick={act(onCreateRoom)}>
-              🏠 Vytvoriť miestnosť
-            </button>
-            <button type="button" className="btn btn-secondary btn-lg" onClick={act(onJoinRoom)}>
-              🔑 Pripojiť sa kódom
-            </button>
-            <button type="button" className="btn btn-secondary btn-lg" onClick={act(onOpenSettings)}>
-              ⚙ Nastavenia
-            </button>
-            <button type="button" className="btn btn-secondary btn-lg" onClick={act(onOpenRules)}>
-              ? Pravidlá
-            </button>
-            <button
-              type="button"
-              className="btn btn-ghost"
-              onClick={act(() => setConfirmExit(true))}
-            >
-              Koniec
-            </button>
-          </div>
-        </div>
-      </div>
-
+      {/* Horné kompaktné ovládanie audia a fullscreen */}
       <div className="menu-floating-bar">
         {fullscreenSupported && onToggleFullscreen && (
           <button
@@ -157,21 +96,107 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({
         )}
         <button
           type="button"
-          className="btn btn-sm btn-secondary"
-          onClick={act(onOpenRules)}
-          title="Zobraziť pravidlá hry"
+          className={`btn btn-sm ${!musicEnabled || muted ? 'btn-secondary' : 'btn-safe'}`}
+          onClick={() => {
+            sound.unlock();
+            sound.playClick();
+            onToggleMusic();
+          }}
+          title={musicEnabled ? 'Vypnúť atmosférickú hudbu' : 'Zapnúť atmosférickú hudbu'}
         >
-          ? Pravidlá
+          {musicEnabled ? '🎵' : '🎶'}
+          <span className="btn-label"> {musicEnabled ? 'Hudba' : 'Hudba vyp.'}</span>
         </button>
         <button
           type="button"
           className={`btn btn-sm ${muted ? 'btn-danger' : 'btn-secondary'}`}
-          onClick={onToggleMute}
+          onClick={() => {
+            sound.unlock();
+            onToggleMute();
+          }}
           title={muted ? 'Zapnúť zvuk a hudbu' : 'Stíšiť zvuk (Mute)'}
         >
-          {muted ? '🔇 Stíšené' : '🔊 Zvuk'}
+          {muted ? '🔇' : '🔊'}
+          <span className="btn-label"> {muted ? 'Stíšené' : 'Zvuk'}</span>
         </button>
       </div>
+
+      {/* Hlavný landing panel */}
+      <main className="menu-landing">
+        <div className="menu-card comic-box">
+          <div className="menu-card-head">
+            <div className="menu-eyebrow">HOROROVÁ KARTOVÁ HRA • NEPOZERAJ Z OKNA</div>
+            <h1 className="menu-hero-title">DON&apos;T PEEK</h1>
+            <p className="menu-blurb">
+              Zatiahni žalúzie, zbieraj body na stole, vyrábaj nástroje a preži noc — keď
+              dohorí posledná sviečka Sanity, je koniec.
+            </p>
+          </div>
+
+          <div className="menu-primary-actions">
+            <button
+              type="button"
+              className="btn btn-primary btn-xl menu-cta-play"
+              onClick={act(onNewGame)}
+            >
+              <span>▶ Nová hra</span>
+              <span className="menu-cta-sub">Proti AI</span>
+            </button>
+
+            <div className="menu-secondary-grid">
+              <button
+                type="button"
+                className="btn btn-safe menu-sec-btn"
+                onClick={act(onOpenTutorial)}
+              >
+                🎓 Tutoriál
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary menu-sec-btn"
+                onClick={act(onOpenSettings)}
+              >
+                ⚙ Nastavenia
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary menu-sec-btn"
+                onClick={act(onOpenRules)}
+              >
+                ? Pravidlá
+              </button>
+            </div>
+          </div>
+
+          <div className="menu-online-section">
+            <div className="menu-online-divider">
+              <span>🌐 ONLINE MULTIPLAYER</span>
+            </div>
+            <div className="menu-online-btns">
+              <button type="button" className="btn btn-safe menu-online-btn" onClick={act(onCreateRoom)}>
+                🏠 Vytvoriť miestnosť
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary menu-online-btn"
+                onClick={act(onJoinRoom)}
+              >
+                🔑 Pripojiť sa kódom
+              </button>
+            </div>
+          </div>
+
+          <div className="menu-card-footer">
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm menu-exit-btn"
+              onClick={act(() => setConfirmExit(true))}
+            >
+              Koniec
+            </button>
+          </div>
+        </div>
+      </main>
 
       {confirmExit && (
         <div className="modal-backdrop" onClick={() => setConfirmExit(false)}>

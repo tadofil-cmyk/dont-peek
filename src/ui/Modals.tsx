@@ -176,13 +176,23 @@ export const SettingsModal: React.FC<{
             <span>Stíšiť všetok zvuk a hudbu (Mute)</span>
           </label>
 
+          <label className="setting-check">
+            <input
+              type="checkbox"
+              checked={settings.musicEnabled}
+              onChange={(e) => onChange({ ...settings, musicEnabled: e.target.checked })}
+            />
+            <span>Atmosférická hudba a dážď na pozadí</span>
+          </label>
+
           <label className="setting-row">
-            <span>Temná hudba a dážď ({Math.round(settings.ambientVolume * 100)} %)</span>
+            <span>Hlasitosť hudby a dažďa ({Math.round(settings.ambientVolume * 100)} %)</span>
             <input
               type="range"
               min={0}
               max={1}
               step={0.05}
+              disabled={!settings.musicEnabled}
               value={settings.ambientVolume}
               onChange={(e) => onChange({ ...settings, ambientVolume: Number(e.target.value) })}
             />

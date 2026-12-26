@@ -2,6 +2,7 @@ import type { UserSettings } from '../ui/settings';
 import { DEFAULT_SETTINGS } from '../ui/settings';
 
 const EERIE_NOTES = [110, 116.54, 130.81, 164.81, 174.61, 207.65];
+const PULSE_MOTIF = [110, 110, 130.81, 116.54]; // A2 -> A2 -> C3 -> Bb2 (dark Phrygian pulse)
 
 class SoundEngine {
   private ctx: AudioContext | null = null;
@@ -11,8 +12,19 @@ class SoundEngine {
   private ambientStarted = false;
   private thunderTimer: number | null = null;
   private eerieTimer: number | null = null;
+  private pulseTimer: number | null = null;
+  private creakTimer: number | null = null;
+  private pulseStep = 0;
   private heartbeatTimer: number | null = null;
   private settings: UserSettings = { ...DEFAULT_SETTINGS };
+
+  private ambientTargetGain(s: UserSettings): number {
+    return s.musicEnabled ? s.ambientVolume * 0.48 : 0;
+  }
+
+  private isMusicAudible(): boolean {
+    return !this.settings.muted && this.settings.musicEnabled && this.settings.ambientVolume > 0.01;
+  }
 
   private ensureContext(): AudioContext | null {
     if (typeof window === 'undefined') return null;
@@ -28,7 +40,7 @@ class SoundEngine {
       this.masterGain.connect(this.ctx.destination);
 
       this.ambientGain = this.ctx.createGain();
-      this.ambientGain.gain.value = this.settings.ambientVolume * 0.42;
+      this.ambientGain.gain.value = this.ambientTargetGain(this.settings);
       this.ambientGain.connect(this.masterGain);
 
       this.sfxGain = this.ctx.createGain();
@@ -52,7 +64,7 @@ class SoundEngine {
     if (this.ctx && this.masterGain && this.ambientGain && this.sfxGain) {
       const now = this.ctx.currentTime;
       this.masterGain.gain.setTargetAtTime(s.muted ? 0 : 1, now, 0.06);
-      this.ambientGain.gain.setTargetAtTime(s.ambientVolume * 0.42, now, 0.12);
+      this.ambientGain.gain.setTargetAtTime(this.ambientTargetGain(s), now, 0.12);
       this.sfxGain.gain.setTargetAtTime(s.sfxVolume, now, 0.08);
     }
   }
@@ -91,13 +103,15 @@ class SoundEngine {
     if (!ctx || !this.ambientGain || this.ambientStarted) return;
     this.ambientStarted = true;
 
-    // 1. Dážď (filtrovaný ružový šum)
+    // 1. Dážď (filtrovaný ružový šum) + jemný nočný vietor
+    const noiseBuffer = this.createNoiseBuffer(ctx, 5, true);
+
     const rainGain = ctx.createGain();
-    rainGain.gain.value = 0.52;
+    rainGain.gain.value = 0.46;
     rainGain.connect(this.ambientGain);
 
     const src = ctx.createBufferSource();
-    src.buffer = this.createNoiseBuffer(ctx, 5, true);
+    src.buffer = noiseBuffer;
     src.loop = true;
 
     const hp = ctx.createBiquadFilter();
@@ -106,12 +120,39 @@ class SoundEngine {
 
     const lp = ctx.createBiquadFilter();
     lp.type = 'lowpass';
-    lp.frequency.value = 2400;
+    lp.frequency.value = 2300;
 
     src.connect(hp);
     hp.connect(lp);
     lp.connect(rainGain);
     src.start();
+
+    // Jemný prievan / vietor okolo okien
+    const windSrc = ctx.createBufferSource();
+    windSrc.buffer = noiseBuffer;
+    windSrc.loop = true;
+
+    const windBp = ctx.createBiquadFilter();
+    windBp.type = 'bandpass';
+    windBp.frequency.value = 280;
+    windBp.Q.value = 2.4;
+
+    const windLfo = ctx.createOscillator();
+    const windLfoGain = ctx.createGain();
+    windLfo.type = 'sine';
+    windLfo.frequency.value = 0.085;
+    windLfoGain.gain.value = 125;
+    windLfo.connect(windLfoGain);
+    windLfoGain.connect(windBp.frequency);
+    windLfo.start();
+
+    const windGain = ctx.createGain();
+    windGain.gain.value = 0.28;
+
+    windSrc.connect(windBp);
+    windBp.connect(windGain);
+    windGain.connect(this.ambientGain);
+    windSrc.start();
 
     // 2. Temný napínavý ambientný drone (A1 + E2 + C2 + jemný detune & pomalé dýchanie filtra)
     const droneBus = ctx.createGain();
@@ -167,7 +208,12 @@ class SoundEngine {
       osc.start();
     });
 
-    // 3. Občasné vzdialené tajomné tóny v temnej stupnici
+    // 3. Jemný temný pulz (pomalá hororová linka v A frýgickej stupnici)
+    this.pulseTimer = window.setInterval(() => {
+      this.playEeriePulse();
+    }, 2400);
+
+    // 4. Občasné vzdialené tajomné tóny v temnej stupnici
     const scheduleEerie = () => {
       const wait = 8500 + Math.random() * 10500;
       this.eerieTimer = window.setTimeout(() => {
@@ -177,7 +223,17 @@ class SoundEngine {
     };
     scheduleEerie();
 
-    // 4. Občasný vzdialený hrom
+    // 5. Občasné zavŕzganie starého dreva v dome
+    const scheduleCreak = () => {
+      const wait = 12500 + Math.random() * 14000;
+      this.creakTimer = window.setTimeout(() => {
+        this.playDistantCreak();
+        scheduleCreak();
+      }, wait);
+    };
+    scheduleCreak();
+
+    // 6. Občasný vzdialený hrom
     const scheduleThunder = () => {
       const wait = 16000 + Math.random() * 18000;
       this.thunderTimer = window.setTimeout(() => {
@@ -188,9 +244,82 @@ class SoundEngine {
     scheduleThunder();
   }
 
+  private playEeriePulse(): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.ambientGain || !this.isMusicAudible()) return;
+    const now = ctx.currentTime;
+    const freq = PULSE_MOTIF[this.pulseStep % PULSE_MOTIF.length];
+    this.pulseStep += 1;
+
+    const sub = ctx.createOscillator();
+    const over = ctx.createOscillator();
+    const lp = ctx.createBiquadFilter();
+    const g = ctx.createGain();
+
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(freq, now);
+    over.type = 'triangle';
+    over.frequency.setValueAtTime(freq * 2, now);
+
+    const overGain = ctx.createGain();
+    overGain.gain.value = 0.24;
+
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(340, now);
+    lp.frequency.exponentialRampToValueAtTime(140, now + 1.8);
+
+    g.gain.setValueAtTime(0.0005, now);
+    g.gain.linearRampToValueAtTime(0.085, now + 0.14);
+    g.gain.exponentialRampToValueAtTime(0.0005, now + 1.95);
+
+    sub.connect(lp);
+    over.connect(overGain);
+    overGain.connect(lp);
+    lp.connect(g);
+    g.connect(this.ambientGain);
+
+    sub.start(now);
+    over.start(now);
+    sub.stop(now + 2.05);
+    over.stop(now + 2.05);
+  }
+
+  private playDistantCreak(): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.ambientGain || !this.isMusicAudible()) return;
+    const now = ctx.currentTime;
+
+    const osc = ctx.createOscillator();
+    const bp = ctx.createBiquadFilter();
+    const g = ctx.createGain();
+
+    const base = 170 + Math.random() * 90;
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(base, now);
+    osc.frequency.linearRampToValueAtTime(base * 0.78, now + 0.45);
+    osc.frequency.linearRampToValueAtTime(base * 0.92, now + 0.78);
+
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(620, now);
+    bp.frequency.exponentialRampToValueAtTime(360, now + 0.8);
+    bp.Q.value = 5.5;
+
+    g.gain.setValueAtTime(0.0005, now);
+    g.gain.linearRampToValueAtTime(0.038, now + 0.12);
+    g.gain.linearRampToValueAtTime(0.022, now + 0.42);
+    g.gain.exponentialRampToValueAtTime(0.0005, now + 0.85);
+
+    osc.connect(bp);
+    bp.connect(g);
+    g.connect(this.ambientGain);
+
+    osc.start(now);
+    osc.stop(now + 0.9);
+  }
+
   private playEerieNote(): void {
     const ctx = this.ctx;
-    if (!ctx || !this.ambientGain || this.settings.muted || this.settings.ambientVolume <= 0.01) {
+    if (!ctx || !this.ambientGain || !this.isMusicAudible()) {
       return;
     }
     const now = ctx.currentTime;
@@ -231,7 +360,7 @@ class SoundEngine {
 
   private playThunder(): void {
     const ctx = this.ctx;
-    if (!ctx || !this.ambientGain || this.settings.muted || this.settings.ambientVolume <= 0.01) {
+    if (!ctx || !this.ambientGain || !this.isMusicAudible()) {
       return;
     }
     const now = ctx.currentTime;
@@ -667,6 +796,8 @@ class SoundEngine {
   public dispose(): void {
     if (this.thunderTimer !== null) window.clearTimeout(this.thunderTimer);
     if (this.eerieTimer !== null) window.clearTimeout(this.eerieTimer);
+    if (this.creakTimer !== null) window.clearTimeout(this.creakTimer);
+    if (this.pulseTimer !== null) window.clearInterval(this.pulseTimer);
     this.setHeartbeat(false);
   }
 }
