@@ -10,6 +10,7 @@ describe('Bot simulations (sanity check & pacing)', () => {
     let kicks = 0;
     let peeks = 0;
     let crafts = 0;
+    let steals = 0;
 
     for (const playerCount of [3, 4, 5]) {
       const countRuns = playerCount === 4 ? 30 : 5;
@@ -33,6 +34,15 @@ describe('Bot simulations (sanity check & pacing)', () => {
           if (action.type === 'USE_BOOT') {
             // Bot nesmie plytvať Topánkou, keď vie, že sú dvere zamknuté
             expect(view.knowledge.door).not.toBe('locked');
+          }
+          if (action.type === 'PLAY_STEAL') {
+            const myHand = view.me.hand ?? [];
+            expect(myHand.length).toBeGreaterThanOrEqual(2);
+            expect(action.giveCardId).not.toBe(action.cardId);
+            expect(myHand.some((c) => c.id === action.cardId)).toBe(true);
+            expect(myHand.some((c) => c.id === action.giveCardId)).toBe(true);
+            expect(view.players[action.target].handCount).toBeGreaterThan(0);
+            if (playerCount === 4) steals++;
           }
           if (action.type === 'CRAFT') {
             // Výroba predmetov prebieha výhradne z kariet v ruke (len bežné 1–4 a max 2 Universal)
@@ -62,7 +72,7 @@ describe('Bot simulations (sanity check & pacing)', () => {
 
     const avgRounds = rounds.reduce((a, b) => a + b, 0) / rounds.length;
     console.log(
-      `[Sim 30x 4P] avgRounds=${avgRounds.toFixed(1)}, min=${Math.min(...rounds)}, max=${Math.max(...rounds)}, peeks=${peeks}, kicks=${kicks}, crafts=${crafts}`,
+      `[Sim 30x 4P] avgRounds=${avgRounds.toFixed(1)}, min=${Math.min(...rounds)}, max=${Math.max(...rounds)}, peeks=${peeks}, kicks=${kicks}, crafts=${crafts}, steals=${steals}`,
     );
     expect(avgRounds).toBeGreaterThan(2);
     expect(avgRounds).toBeLessThan(30);

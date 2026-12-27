@@ -34,7 +34,7 @@ export const SPECIAL_DESC: Record<SpecialKind, string> = {
   rotation:
     '4 body. Zahraj efekt (odhodí sa): zamieša balíček Okna a zneplatní všetky nakuknutia – alebo vylož na stôl pre isté 4 body. Nedá sa použiť v žiadnom recepte.',
   steal:
-    '4 body. Zahraj efekt (odhodí sa): ukradni 1 náhodnú kartu z ruky súpera – alebo vylož na stôl pre isté 4 body. Nedá sa použiť v žiadnom recepte.',
+    '4 body. Zahraj efekt (odhodí sa): vyber súpera a 1 inú kartu zo svojej ruky – vymeníš ju za 1 náhodnú (slepú) kartu z jeho ruky (vyžaduje aspoň 1 ďalšiu kartu v ruke). Alebo vylož na stôl pre isté 4 body. Nedá sa použiť v žiadnom recepte.',
   spy:
     '2 body. Zahraj efekt (odhodí sa): tajne si pozri celú ruku súpera – alebo vylož na stôl pre isté 2 body. Nedá sa použiť v žiadnom recepte.',
   universal:

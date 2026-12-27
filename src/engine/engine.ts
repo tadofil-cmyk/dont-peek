@@ -756,6 +756,15 @@ export function canPerformAction(state: GameState, action: Action): string | nul
       }
       const card = player.hand.find((c) => c.id === action.cardId);
       if (!card || card.kind !== 'steal') return 'Nemáš túto kartu Steal Blind v ruke.';
+      if (player.hand.length < 2) {
+        return 'Na zahranie Steal Blind musíš mať v ruke aspoň 1 ďalšiu kartu na výmenu.';
+      }
+      if (!action.giveCardId || action.giveCardId === action.cardId) {
+        return 'Musíš vybrať inú kartu z ruky na výmenu (nie samotný Steal Blind).';
+      }
+      if (!player.hand.some((c) => c.id === action.giveCardId)) {
+        return 'Vybraná karta na výmenu nie je v tvojej ruke.';
+      }
       const target = state.players[action.target];
       if (!target || !target.alive || target.id === player.id) return 'Neplatný cieľ.';
       if (target.hand.length === 0) return 'Súper nemá žiadne karty v ruke.';
@@ -934,18 +943,37 @@ export function applyAction(state: GameState, action: Action): GameState {
       s.discard.push(card);
       s.turnState.cardActions += 1;
 
+      const giveIdx = player.hand.findIndex((c) => c.id === action.giveCardId);
+      const [giveCard] = player.hand.splice(giveIdx, 1);
+
       const target = s.players[action.target];
       const stealIdx = Math.floor(stepRandom(s) * target.hand.length);
       const [stolen] = target.hand.splice(stealIdx, 1);
       player.hand.push(stolen);
+      target.hand.push(giveCard);
 
-      pushLog(s, `${player.name} ukradol kartu hráčovi ${target.name} (Steal Blind).`, 'info', 'all');
-      pushLog(s, `Ukradol si: ${cardLabel(stolen)} od ${target.name}.`, 'private', [player.id]);
-      pushLog(s, `${player.name} ti ukradol kartu: ${cardLabel(stolen)}.`, 'private', [target.id]);
+      pushLog(
+        s,
+        `${player.name} vymenil kartu naslepo s hráčom ${target.name} (Steal Blind).`,
+        'info',
+        'all',
+      );
+      pushLog(
+        s,
+        `Vymenil si ${cardLabel(giveCard)} za náhodnú kartu od ${target.name}: ${cardLabel(stolen)}.`,
+        'private',
+        [player.id],
+      );
+      pushLog(
+        s,
+        `${player.name} ti vymenil kartu (Steal Blind): vzal ti ${cardLabel(stolen)} a dal ti ${cardLabel(giveCard)}.`,
+        'private',
+        [target.id],
+      );
       pushEvent(s, { type: 'steal', player: player.id, target: target.id }, 'all');
       pushEvent(
         s,
-        { type: 'stealResult', player: player.id, target: target.id, card: stolen },
+        { type: 'stealResult', player: player.id, target: target.id, card: stolen, givenCard: giveCard },
         [player.id, target.id],
       );
       return s;

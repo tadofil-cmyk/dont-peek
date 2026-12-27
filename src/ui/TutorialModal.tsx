@@ -340,8 +340,8 @@ export const TutorialModal: React.FC<TutorialModalProps> = ({ onClose, onStartGa
                     <div>
                       <strong>Steal Blind ({SPECIAL_POINTS.steal} b.)</strong>
                       <p>
-                        Zahraj efekt (odhodí sa): <strong>ukradneš 1 náhodnú kartu z ruky</strong>{' '}
-                        súpera (karty na stole sú chránené). Alebo vylož pre <strong>+4 body</strong>.
+                        Zahraj efekt (odhodí sa): <strong>vymeníš 1 vybranú kartu zo svojej ruky za 1 náhodnú kartu z ruky</strong>{' '}
+                        súpera (karty na stole sú chránené; potrebuješ aspoň 1 ďalšiu kartu v ruke). Alebo vylož pre <strong>+4 body</strong>.
                       </p>
                     </div>
                   </div>

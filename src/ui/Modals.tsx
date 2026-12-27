@@ -58,7 +58,7 @@ export const RulesModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                 <strong>1 kartu naslepo z ťahacieho balíčka</strong>.
               </li>
               <li>
-                Môžeš vykonať <strong>max 2 kartové akcie</strong>: vyložiť ľubovoľnú kartu z ruky na svoj stôl (chráni jej body pred krádežou) alebo zahrať efekt špeciálnej karty (odhodí sa).
+                Môžeš vykonať <strong>max 2 kartové akcie</strong>: vyložiť ľubovoľnú kartu z ruky na svoj stôl (chráni jej body pred výmenou cez Steal Blind) alebo zahrať efekt špeciálnej karty (odhodí sa).
               </li>
               <li>
                 <strong>Sneak Peek (−1 Sanity, max 1×/ťah):</strong> klikni na roletu v strede stola – plynulo sa vytiahne, tajne odhalí čo je za oknom a po chvíli sa zas zatiahne. Zakázané pri Sanity 1.

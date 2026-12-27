@@ -67,7 +67,7 @@ export type GameEventBody =
   | { type: 'sneakPeekResult'; player: number; card: WindowCard }
   | { type: 'rotation'; player: number }
   | { type: 'steal'; player: number; target: number }
-  | { type: 'stealResult'; player: number; target: number; card: Card }
+  | { type: 'stealResult'; player: number; target: number; card: Card; givenCard: Card }
   | { type: 'spy'; player: number; target: number }
   | { type: 'spyResult'; player: number; target: number; cards: Card[] }
   | { type: 'craft'; player: number; item: ItemType }
@@ -173,7 +173,7 @@ export type Action =
   | { type: 'DRAW_MARKET'; cardId: string }
   | { type: 'LAY_DOWN'; cardId: string }
   | { type: 'PLAY_ROTATION'; cardId: string }
-  | { type: 'PLAY_STEAL'; cardId: string; target: number }
+  | { type: 'PLAY_STEAL'; cardId: string; target: number; giveCardId: string }
   | { type: 'PLAY_SPY'; cardId: string; target: number }
   | { type: 'SNEAK_PEEK' }
   | { type: 'CRAFT'; cardIds: string[]; item: ItemType }

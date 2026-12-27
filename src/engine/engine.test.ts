@@ -1068,4 +1068,154 @@ describe("Don't Peek – rules engine", () => {
     expect(new Set(sAlt.players.map((p) => p.portrait)).size).toBe(4);
     expect(sAlt.players.map((p) => p.portrait)).not.toEqual(portraits);
   });
+
+  it('Steal Blind performs a blind swap, never returns the given card, conserves all 46 cards, and scopes private events', () => {
+    let s = drawDeckToMain(createGame({ playerCount: 3, seed: 303 }));
+    const actor = s.current;
+    const target = (actor + 1) % 3;
+    const third = (actor + 2) % 3;
+
+    // Presunieme reálne karty z balíčka, aby sme overili konzerváciu všetkých 46 kariet
+    const pool = [...s.deck, ...s.market, ...s.discard, ...s.players.flatMap((p) => [...p.hand, ...p.table])];
+    const stealCard = pool.find((c) => c.kind === 'steal')!;
+    const rest = pool.filter((c) => c.id !== stealCard.id);
+    const giveCard = rest[0];
+    const actorKeep = rest[1];
+    const targetCard1 = rest[2];
+    const targetCard2 = rest[3];
+    const thirdCard = rest[4];
+    s.players[actor].hand = [stealCard, giveCard, actorKeep];
+    s.players[actor].table = [];
+    s.players[target].hand = [targetCard1, targetCard2];
+    s.players[target].table = [];
+    s.players[third].hand = [thirdCard];
+    s.players[third].table = [];
+    s.market = rest.slice(5, 8);
+    s.deck = rest.slice(8);
+    s.discard = [];
+
+    // Overíme viacero seedov RNG, aby sme vylúčili vrátenie práve odovzdanej karty
+    for (let rngSeed = 1; rngSeed <= 20; rngSeed++) {
+      const trial = { ...s, rng: rngSeed };
+      const after = applyAction(trial, {
+        type: 'PLAY_STEAL',
+        cardId: stealCard.id,
+        target,
+        giveCardId: giveCard.id,
+      });
+      expect(after.turnState.cardActions).toBe(1);
+      expect(after.discard.map((c) => c.id)).toEqual([stealCard.id]);
+      expect(after.players[actor].hand.length).toBe(2);
+      expect(after.players[target].hand.length).toBe(2);
+      expect(after.players[actor].hand.some((c) => c.id === giveCard.id)).toBe(false);
+      expect(after.players[actor].hand.some((c) => c.id === actorKeep.id)).toBe(true);
+      expect(after.players[target].hand.some((c) => c.id === giveCard.id)).toBe(true);
+
+      const received = after.players[actor].hand.find((c) => c.id !== actorKeep.id)!;
+      expect([targetCard1.id, targetCard2.id]).toContain(received.id);
+
+      const allIds = new Set<string>([
+        ...after.deck.map((c) => c.id),
+        ...after.market.map((c) => c.id),
+        ...after.discard.map((c) => c.id),
+        ...after.players.flatMap((p) => [...p.hand, ...p.table].map((c) => c.id)),
+      ]);
+      expect(allIds.size).toBe(46);
+
+      // Viditeľnosť súkromného eventu stealResult: iba aktér a cieľ
+      const vActor = getPlayerView(after, actor);
+      const vTarget = getPlayerView(after, target);
+      const vThird = getPlayerView(after, third);
+      const evActor = vActor.events.find((e) => e.type === 'stealResult');
+      const evTarget = vTarget.events.find((e) => e.type === 'stealResult');
+      expect(evActor).toMatchObject({
+        type: 'stealResult',
+        player: actor,
+        target,
+        card: { id: received.id },
+        givenCard: { id: giveCard.id },
+      });
+      expect(evTarget).toMatchObject({
+        type: 'stealResult',
+        player: actor,
+        target,
+        card: { id: received.id },
+        givenCard: { id: giveCard.id },
+      });
+      expect(vThird.events.some((e) => e.type === 'stealResult')).toBe(false);
+      expect(vThird.events.some((e) => e.type === 'steal')).toBe(true);
+      expect(vThird.log.some((l) => l.text.includes('Vymenil si') || l.text.includes('ti vymenil kartu'))).toBe(
+        false,
+      );
+    }
+  });
+
+  it('Steal Blind rejects solo card in hand (still allows LAY_DOWN), invalid giveCardId, and empty target hand', () => {
+    let s = drawDeckToMain(createGame({ playerCount: 3, seed: 304 }));
+    const actor = s.current;
+    const target = (actor + 1) % 3;
+
+    // Len samotný Steal Blind v ruke -> efekt je zablokovaný, ale vyloženie na stôl pre 4 b. funguje
+    s.players[actor].hand = [{ id: 'st-only', kind: 'steal' }];
+    s.players[target].hand = [cardN('t1', 'blue', 2)];
+    expect(
+      canPerformAction(s, { type: 'PLAY_STEAL', cardId: 'st-only', target, giveCardId: 'st-only' }),
+    ).not.toBeNull();
+    expect(
+      canPerformAction(s, { type: 'PLAY_STEAL', cardId: 'st-only', target, giveCardId: 'missing' }),
+    ).not.toBeNull();
+    expect(canPerformAction(s, { type: 'LAY_DOWN', cardId: 'st-only' })).toBeNull();
+    const laid = applyAction(s, { type: 'LAY_DOWN', cardId: 'st-only' });
+    expect(laid.players[actor].table.map((c) => c.id)).toEqual(['st-only']);
+    expect(sumPoints(laid.players[actor].table)).toBe(4);
+
+    // S druhou kartou v ruke: odmietne giveCardId === cardId, neexistujúcu kartu aj prázdnu ruku súpera
+    s.players[actor].hand = [{ id: 'st-1', kind: 'steal' }, cardN('g1', 'red', 1)];
+    expect(
+      canPerformAction(s, { type: 'PLAY_STEAL', cardId: 'st-1', target, giveCardId: 'st-1' }),
+    ).not.toBeNull();
+    expect(
+      canPerformAction(s, { type: 'PLAY_STEAL', cardId: 'st-1', target, giveCardId: 'nope' }),
+    ).not.toBeNull();
+    s.players[target].hand = [];
+    expect(
+      canPerformAction(s, { type: 'PLAY_STEAL', cardId: 'st-1', target, giveCardId: 'g1' }),
+    ).not.toBeNull();
+  });
+
+  it('AI bot picks lowest-value unprotected card for Steal Blind and skips effect when alone in hand', () => {
+    const s = drawDeckToMain(createGame({ playerCount: 4, seed: 305, allBots: true }));
+    const bot = s.players[s.current];
+    const opp = s.players[(bot.id + 1) % 4];
+    bot.sanity = 2; // bez Sneak Peeku
+    bot.table = [];
+    for (const p of s.players) {
+      if (p.id !== bot.id) {
+        p.table = [];
+        p.hand = [cardN(`o${p.id}a`, 'green', 3)];
+      }
+    }
+    opp.hand = [cardN('opp1', 'blue', 4), cardN('opp2', 'red', 4)];
+
+    // 1. V ruke je chránený pár žltých (1, 2 na Barikádu), nechránená modrá 2 a červená 4 -> bot odovzdá modrú 2
+    bot.hand = [
+      { id: 'st-bot', kind: 'steal' },
+      cardN('y1', 'yellow', 1),
+      cardN('y2', 'yellow', 2),
+      cardN('b2', 'blue', 2),
+      cardN('r4', 'red', 4),
+    ];
+    const act = chooseBotAction(getPlayerView(s, bot.id), makeRng(10));
+    expect(act).toEqual({
+      type: 'PLAY_STEAL',
+      cardId: 'st-bot',
+      target: opp.id,
+      giveCardId: 'b2',
+    });
+
+    // 2. Keď je Steal Blind jediná karta v ruke, bot nesmie zahrať PLAY_STEAL
+    bot.hand = [{ id: 'st-solo', kind: 'steal' }];
+    const actSolo = chooseBotAction(getPlayerView(s, bot.id), makeRng(11));
+    expect(actSolo.type).not.toBe('PLAY_STEAL');
+  });
 });

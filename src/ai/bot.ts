@@ -381,6 +381,22 @@ function cardKeepPriority(card: Card, plan: HandCraftPlan, deckCount: number): n
   return priority;
 }
 
+function pickCardToGiveForSteal(otherCards: Card[], plan: HandCraftPlan, deckCount: number): Card {
+  const kindRank = (kind: Card['kind']): number => {
+    if (kind === 'number') return 0;
+    if (kind === 'universal') return 2;
+    return 1;
+  };
+  return [...otherCards].sort((a, b) => {
+    const prioDiff =
+      cardKeepPriority(a, plan, deckCount) - cardKeepPriority(b, plan, deckCount);
+    if (prioDiff !== 0) return prioDiff;
+    const ptsDiff = cardPoints(a) - cardPoints(b);
+    if (ptsDiff !== 0) return ptsDiff;
+    return kindRank(a.kind) - kindRank(b.kind);
+  })[0];
+}
+
 /** Vyhodnotí, či sa botovi oplatí vziať konkrétnu kartu z otvorenej ponuky (Market). */
 function chooseMarketOrDeck(view: PlayerView, ctx: BotContext, rand: () => number): Action {
   if (view.market.length === 0) {
@@ -474,7 +490,8 @@ function chooseMarketOrDeck(view: PlayerView, ctx: BotContext, rand: () => numbe
       score += wantRot ? 3.2 : 0.7;
     } else if (card.kind === 'steal') {
       const oppHasHand = ctx.opponents.some((o) => o.handCount >= 2);
-      score += oppHasHand ? 1.8 : 0.5;
+      const hasTradeFodder = ctx.hand.some((c) => cardPoints(c) <= 2);
+      score += oppHasHand ? (hasTradeFodder ? 1.6 : 1.0) : 0.4;
     } else if (card.kind === 'spy') {
       score += view.deckCount >= 5 ? 1.3 : 0.4;
     }
@@ -716,14 +733,30 @@ export function chooseBotAction(view: PlayerView, rand: () => number): Action {
       }
     }
 
-    // Steal Blind (výmena za náhodnú kartu súpera; akcia neznižuje skóre na stole)
+    // Steal Blind (slepá výmena 1 vlastnej karty za náhodnú kartu súpera; akcia neznižuje skóre na stole)
     const steal = hand.find((c) => c.kind === 'steal');
     if (steal) {
+      const otherCards = hand.filter((c) => c.id !== steal.id);
       const stealable = opponents.filter((o) => o.handCount > 0);
-      const worthwhile = view.deckCount > 2 || hasBarricade || myScore > minOppScore;
-      if (stealable.length > 0 && worthwhile) {
-        const target = [...stealable].sort((a, b) => b.handCount - a.handCount)[0];
-        return { type: 'PLAY_STEAL', cardId: steal.id, target: target.id };
+      if (otherCards.length > 0 && stealable.length > 0) {
+        const giveCard = pickCardToGiveForSteal(otherCards, craftPlan, view.deckCount);
+        const isProtected = craftPlan.protectedCardIds.has(giveCard.id);
+        const givePts = cardPoints(giveCard);
+        const worthwhile =
+          !isProtected &&
+          ((givePts <= 2 && (view.deckCount > 2 || hasBarricade || myScore > minOppScore)) ||
+            (givePts === 3 &&
+              stealable.some((o) => o.handCount >= 2) &&
+              (view.deckCount > 4 || hasBarricade || myScore > minOppScore)));
+        if (worthwhile) {
+          const target = [...stealable].sort((a, b) => b.handCount - a.handCount)[0];
+          return {
+            type: 'PLAY_STEAL',
+            cardId: steal.id,
+            target: target.id,
+            giveCardId: giveCard.id,
+          };
+        }
       }
     }
 

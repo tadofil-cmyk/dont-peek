@@ -81,7 +81,7 @@ type PendingMode =
   | { kind: 'none' }
   | { kind: 'craft'; selectedIds: string[] }
   | { kind: 'selectedCard'; cardId: string }
-  | { kind: 'targetSteal'; cardId: string }
+  | { kind: 'targetSteal'; cardId: string; targetId?: number }
   | { kind: 'targetSpy'; cardId: string }
   | { kind: 'targetBoot'; itemId: string }
   | { kind: 'confirmRotation'; cardId: string }
@@ -196,6 +196,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
   const suppressClickUntilRef = useRef<number>(0);
   const dragCleanupRef = useRef<(() => void) | null>(null);
   const opponentsRef = useRef<PublicPlayerView[]>([]);
+  const myHandLengthRef = useRef<number>(0);
   const dispatchRef = useRef<(action: Action) => void>(() => {});
   dragStateRef.current = dragState;
 
@@ -270,6 +271,11 @@ export const GameScreen: React.FC<GameScreenProps> = ({
   const excessHandCount = Math.max(0, myHand.length - view.config.handLimit);
   const myScore = sumPoints(me.table);
   opponentsRef.current = opponents;
+  myHandLengthRef.current = myHand.length;
+
+  const hasOtherHandCard = myHand.length >= 2;
+  const isPickingStealTarget = mode.kind === 'targetSteal' && mode.targetId === undefined;
+  const isPickingStealGive = mode.kind === 'targetSteal' && mode.targetId !== undefined;
 
   const canPlayHandCard =
     isMyTurn &&
@@ -299,6 +305,15 @@ export const GameScreen: React.FC<GameScreenProps> = ({
       setMode({ kind: 'none' });
     }
   }, [selectedHandCardId, myHand]);
+
+  // Ochrana pred neaktuálnym cieľom alebo nedostatkom kariet v kroku 2 výmeny Steal Blind
+  useEffect(() => {
+    if (mode.kind !== 'targetSteal' || mode.targetId === undefined) return;
+    const targetOpp = opponents.find((o) => o.id === mode.targetId);
+    if (myHand.length < 2 || !targetOpp || !targetOpp.alive || targetOpp.handCount === 0) {
+      setMode({ kind: 'none' });
+    }
+  }, [mode, opponents, myHand.length]);
 
   // Zrušenie aktuálneho výberu klávesou Escape (keď nie je otvorený žiadny modál)
   useEffect(() => {
@@ -428,7 +443,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
           break;
         case 'steal':
           sound.playCard();
-          triggerCallout('UKRADNUTÉ!', 'info');
+          triggerCallout('SLEPÁ VÝMENA!', 'info');
           break;
         case 'spy':
           sound.playWhisper();
@@ -540,7 +555,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
     if (card.kind === 'steal' || card.kind === 'spy') {
       for (const opp of opponentsRef.current) {
         if (!opp.alive) continue;
-        if (card.kind === 'steal' && opp.handCount === 0) continue;
+        if (card.kind === 'steal' && (opp.handCount === 0 || myHandLengthRef.current < 2)) continue;
         if (hits(opponentRefs.current[opp.id] ?? null, 8)) {
           return { kind: 'opponent', oppId: opp.id };
         }
@@ -550,7 +565,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
   }
 
   function handleHandCardPointerDown(e: React.PointerEvent<HTMLButtonElement>, card: Card) {
-    if (!canPlayHandCard) return;
+    if (!canPlayHandCard || isPickingStealGive) return;
     if (e.pointerType === 'mouse') {
       if (e.button !== 0) return;
       e.preventDefault();
@@ -670,11 +685,8 @@ export const GameScreen: React.FC<GameScreenProps> = ({
           dispatchRef.current({ type: 'PLAY_ROTATION', cardId: active.card.id });
         } else if (dropTarget.kind === 'opponent') {
           if (active.card.kind === 'steal') {
-            dispatchRef.current({
-              type: 'PLAY_STEAL',
-              cardId: active.card.id,
-              target: dropTarget.oppId,
-            });
+            sound.playClick();
+            setMode({ kind: 'targetSteal', cardId: active.card.id, targetId: dropTarget.oppId });
           } else if (active.card.kind === 'spy') {
             dispatchRef.current({
               type: 'PLAY_SPY',
@@ -785,6 +797,17 @@ export const GameScreen: React.FC<GameScreenProps> = ({
       return;
     }
 
+    if (mode.kind === 'targetSteal' && mode.targetId !== undefined) {
+      if (card.id === mode.cardId) return;
+      dispatch({
+        type: 'PLAY_STEAL',
+        cardId: mode.cardId,
+        target: mode.targetId,
+        giveCardId: card.id,
+      });
+      return;
+    }
+
     if (view.turnState.cardActions >= view.config.cardActionsPerTurn) {
       setErrorToast('Už si minul obe kartové akcie v tomto ťahu.');
       window.setTimeout(() => setErrorToast(null), 2200);
@@ -834,8 +857,9 @@ export const GameScreen: React.FC<GameScreenProps> = ({
   function handleOpponentClick(opp: PublicPlayerView) {
     if (!isMyTurn || !opp.alive) return;
     if (mode.kind === 'targetSteal') {
-      if (opp.handCount === 0) return;
-      dispatch({ type: 'PLAY_STEAL', cardId: mode.cardId, target: opp.id });
+      if (opp.handCount === 0 || myHand.length < 2) return;
+      sound.playClick();
+      setMode({ kind: 'targetSteal', cardId: mode.cardId, targetId: opp.id });
     } else if (mode.kind === 'targetSpy') {
       dispatch({ type: 'PLAY_SPY', cardId: mode.cardId, target: opp.id });
     } else if (mode.kind === 'targetBoot') {
@@ -895,7 +919,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
     me.sanity >= view.config.sneakPeekMinSanity;
 
   const isSelectingTarget =
-    mode.kind === 'targetSteal' ||
+    isPickingStealTarget ||
     mode.kind === 'targetSpy' ||
     mode.kind === 'targetBoot' ||
     mode.kind === 'targetAxeBarricade';
@@ -1081,7 +1105,9 @@ export const GameScreen: React.FC<GameScreenProps> = ({
             (view.phase === 'draw' || view.phase === 'main' || view.phase === 'discard');
           const dragTargetKind =
             dragState?.card.kind === 'steal'
-              ? 'targetSteal'
+              ? myHand.length >= 2
+                ? 'targetSteal'
+                : null
               : dragState?.card.kind === 'spy'
                 ? 'targetSpy'
                 : null;
@@ -1089,9 +1115,10 @@ export const GameScreen: React.FC<GameScreenProps> = ({
           const validTarget =
             activeTargetMode !== null &&
             opp.alive &&
-            (activeTargetMode !== 'targetSteal' || opp.handCount > 0) &&
+            (activeTargetMode !== 'targetSteal' || (opp.handCount > 0 && myHand.length >= 2)) &&
             (activeTargetMode !== 'targetAxeBarricade' ||
               opp.items.some((i) => i.type === 'barricade'));
+          const isSwapSelected = mode.kind === 'targetSteal' && mode.targetId === opp.id;
           const isDropHover =
             dragState?.hoverTarget?.kind === 'opponent' && dragState.hoverTarget.oppId === opp.id;
           const peeked = view.activity.sneakPeekers.includes(opp.id);
@@ -1106,7 +1133,9 @@ export const GameScreen: React.FC<GameScreenProps> = ({
               }}
               className={`opponent-card comic-box ${isActive ? 'opp-active' : ''} ${
                 !opp.alive ? 'opp-dead' : ''
-              } ${validTarget ? 'opp-targetable' : ''} ${isDropHover ? 'opp-drop-hover' : ''}`}
+              } ${validTarget ? 'opp-targetable' : ''} ${isSwapSelected ? 'opp-swap-selected' : ''} ${
+                isDropHover ? 'opp-drop-hover' : ''
+              }`}
               onClick={() => validTarget && !dragState && handleOpponentClick(opp)}
             >
               <div className="opp-head">
@@ -1174,7 +1203,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
                   {(dragState?.card.kind === 'steal' ? 'targetSteal' : dragState?.card.kind === 'spy' ? 'targetSpy' : mode.kind) === 'targetBoot'
                     ? 'VYKOPNÚŤ VON'
                     : (dragState?.card.kind === 'steal' ? 'targetSteal' : dragState?.card.kind === 'spy' ? 'targetSpy' : mode.kind) === 'targetSteal'
-                      ? 'UKRADNÚŤ KARTU'
+                      ? 'VYMENIŤ KARTU'
                       : mode.kind === 'targetAxeBarricade'
                         ? '🪓 ROZBIŤ BARIKÁDU'
                         : 'POZRIEŤ RUKU'}
@@ -1597,12 +1626,28 @@ export const GameScreen: React.FC<GameScreenProps> = ({
                   : mode.kind === 'targetAxeBarricade'
                     ? '🪓 Sekera – Rozbiť Barikádu: klikni na súpera hore s Barikádou a znič ju do konca noci!'
                     : mode.kind === 'targetSteal'
-                      ? opponents.some((o) => o.alive && o.handCount > 0)
-                        ? `Steal Blind: vyber súpera alebo klikni na Stôl (+${SPECIAL_POINTS.steal} b.)`
-                        : `Žiadny súper nemá karty – klikni na Stôl (+${SPECIAL_POINTS.steal} b.)`
+                      ? mode.targetId !== undefined
+                        ? `Steal Blind (2/2): vyber 1 kartu z ruky pre ${view.players[mode.targetId]?.name ?? 'súpera'}`
+                        : !hasOtherHandCard
+                          ? `Steal Blind: nemáš inú kartu na výmenu – vylož na Stôl (+${SPECIAL_POINTS.steal} b.)`
+                          : opponents.some((o) => o.alive && o.handCount > 0)
+                            ? `Steal Blind (1/2): vyber súpera na výmenu alebo Stôl (+${SPECIAL_POINTS.steal} b.)`
+                            : `Steal Blind: žiadny súper nemá karty – vylož na Stôl (+${SPECIAL_POINTS.steal} b.)`
                       : `Spy: vyber súpera alebo klikni na Stôl (+${SPECIAL_POINTS.spy} b.)`}
               </span>
               <div className="btn-group">
+                {mode.kind === 'targetSteal' && mode.targetId !== undefined && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => {
+                      sound.playClick();
+                      setMode({ kind: 'targetSteal', cardId: mode.cardId });
+                    }}
+                  >
+                    ← Späť
+                  </button>
+                )}
                 {mode.kind === 'targetAxeBarricade' && (
                   <button
                     type="button"
@@ -1771,9 +1816,10 @@ export const GameScreen: React.FC<GameScreenProps> = ({
           {/* Tvoj stôl */}
           {(() => {
             const tableDropReady =
-              canPlayHandCard && (selectedHandCardId !== null || dragState !== null);
+              canPlayHandCard &&
+              ((selectedHandCardId !== null && !isPickingStealGive) || dragState !== null);
             const tableDropHover = dragState?.hoverTarget?.kind === 'table';
-            const tableClickable = canPlayHandCard && selectedHandCardId !== null;
+            const tableClickable = canPlayHandCard && selectedHandCardId !== null && !isPickingStealGive;
             return (
               <div
                 ref={zoneTableRef}
@@ -1831,7 +1877,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
           })()}
 
           {/* Tvoja ruka */}
-          <div className="zone-hand">
+          <div className={`zone-hand ${isPickingStealGive ? 'zone-hand-swap-pick' : ''}`}>
             <div className="zone-label">RUKA ({myHand.length})</div>
             <div
               ref={handStripRef}
@@ -1864,6 +1910,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
                     !isMyTurn ||
                     view.phase === 'draw' ||
                     (mode.kind === 'craft' && !isCraftableCard(c)) ||
+                    (isPickingStealGive && c.id === mode.cardId) ||
                     (isDiscarding &&
                       (discardSubmitting ||
                         (excessHandCount > 1 &&
@@ -1871,11 +1918,18 @@ export const GameScreen: React.FC<GameScreenProps> = ({
                           discardSelectedIds.length >= excessHandCount)));
 
                   const extraClasses = [
-                    canPlayHandCard ? 'card-draggable' : '',
+                    canPlayHandCard && !isPickingStealGive ? 'card-draggable' : '',
                     dragState?.card.id === c.id ? 'card-dragging-source' : '',
                   ]
                     .filter(Boolean)
                     .join(' ');
+
+                  const cardBadge =
+                    isPickingStealGive && c.id === mode.cardId
+                      ? 'STEAL'
+                      : isDiscarding && discardSelectedIds.includes(c.id)
+                        ? 'ODHODIŤ'
+                        : undefined;
 
                   return (
                     <CardView
@@ -1884,11 +1938,12 @@ export const GameScreen: React.FC<GameScreenProps> = ({
                       selected={selected}
                       highlight={
                         isDiscarding ||
-                        (mode.kind === 'craft' && isCraftableCard(c))
+                        (mode.kind === 'craft' && isCraftableCard(c)) ||
+                        (isPickingStealGive && c.id !== mode.cardId)
                       }
                       disabled={disabled}
                       extraClassName={extraClasses}
-                      badge={isDiscarding && discardSelectedIds.includes(c.id) ? 'ODHODIŤ' : undefined}
+                      badge={cardBadge}
                       onClick={() => handleHandCardClick(c)}
                       onPointerDown={(e) => handleHandCardPointerDown(e, c)}
                     />

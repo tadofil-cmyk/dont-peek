@@ -1,4 +1,4 @@
-const CACHE_NAME = 'dont-peek-v1.16';
+const CACHE_NAME = 'dont-peek-v1.17';
 
 self.addEventListener('install', () => {
   self.skipWaiting();
