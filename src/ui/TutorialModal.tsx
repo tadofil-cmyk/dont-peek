@@ -49,7 +49,7 @@ const STEPS: TutorialStep[] = [
     tag: '3 / 6 • DVERE',
     title: 'Kľúč, Topánka & Pretrvávanie zámku',
     summary:
-      'Dvere sú zamknuté len na začiatku 1. noci. Stav dverí po použití Kľúča pretrváva aj do ďalších nocí!',
+      'Dvere sú zamknuté na začiatku 1. noci a stav pretrváva medzi nocami – okrem úspešného vykopnutia Topánkou, po ktorom sa pre ďalšiu noc znova zamknú!',
   },
   {
     id: 'crafting',
@@ -274,9 +274,10 @@ export const TutorialModal: React.FC<TutorialModalProps> = ({ onClose, onStartGa
                     <strong>zamknuté</strong>.
                   </li>
                   <li>
-                    <strong>Stav dverí pretrváva:</strong> medzi nocami sa dvere{' '}
-                    <strong>automaticky nezamykajú</strong>! Ak zostali odomknuté, zostanú
-                    odomknuté aj v ďalšej noci, kým ich niekto Kľúčom nezamkne.
+                    <strong>Stav dverí pretrváva:</strong> po bežnom konci noci (Peek) zostávajú
+                    dvere tak, ako ich nastavil Kľúč. Po úspešnom vykopnutí Topánkou (Kick Out) sa
+                    však pre ďalšiu noc <strong>automaticky znova zamknú</strong> a všetci o tom
+                    vedia.
                   </li>
                   <li>
                     <strong>Tajné ovládanie & Topánka:</strong> Kľúčom tajne nastavíš stav (ostatní

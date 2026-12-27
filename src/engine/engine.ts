@@ -195,6 +195,7 @@ function beginTurn(s: GameState): void {
 
 function startRound(s: GameState): void {
   const rand = randOf(s);
+  const relockAfterKick = s.roundResult?.kind === 'kick';
   s.round += 1;
   s.turn = 0;
   s.roundResult = null;
@@ -230,8 +231,14 @@ function startRound(s: GameState): void {
     if (s.deck.length > 0) s.market.push(s.deck.pop()!);
   }
 
-  // Stav dverí (s.door a knowledge[p.id].door) pretrváva medzi kolami;
-  // zamknuté sú len na úplnom začiatku hry v createGame().
+  // Stav dverí (s.door a knowledge[p.id].door) pretrváva medzi kolami,
+  // okrem úspešného Kick Out (USE_BOOT), po ktorom sa dvere znova zamknú pre všetkých preživších.
+  if (relockAfterKick) {
+    s.door = 'locked';
+    for (const p of alivePlayers(s)) {
+      s.knowledge[p.id].door = 'locked';
+    }
+  }
   for (const p of s.players) {
     s.knowledge[p.id].window = null;
   }
@@ -253,7 +260,9 @@ function startRound(s: GameState): void {
     s,
     s.round === 1
       ? `--- Noc ${s.round} začína. Dvere sú zamknuté. Začína ${s.players[s.current].name}. ---`
-      : `--- Noc ${s.round} začína. Začína ${s.players[s.current].name}. ---`,
+      : relockAfterKick
+        ? `--- Noc ${s.round} začína. Dvere sa po vykopnutí znova zamkli. Začína ${s.players[s.current].name}. ---`
+        : `--- Noc ${s.round} začína. Začína ${s.players[s.current].name}. ---`,
     'round',
   );
   pushEvent(s, { type: 'roundStart' }, 'all');

@@ -178,15 +178,17 @@ describe("Don't Peek – rules engine", () => {
     expect(s.knowledge[s.current].window?.stale).toBe(true);
   });
 
-  it('starts game with locked doors, hides state after Key, persists across rounds, and handles Boot failure vs success', () => {
+  it('starts game with locked doors, hides state after Key, re-locks after successful Boot, and handles Boot failure vs success', () => {
     let s = drawDeckToMain(createGame({ playerCount: 3, seed: 11 }));
     const actor = s.current;
     const other = (actor + 1) % 3;
+    const third = (actor + 2) % 3;
 
     // Na začiatku kola sú dvere zamknuté a všetci to vedia
     expect(s.door).toBe('locked');
     expect(s.knowledge[actor].door).toBe('locked');
     expect(s.knowledge[other].door).toBe('locked');
+    expect(s.knowledge[third].door).toBe('locked');
 
     // Topánka na začiatku kola zlyhá, lebo dvere ešte neboli odomknuté Kľúčom
     s.players[actor].items.push({ id: 'bt0', type: 'boot' });
@@ -216,7 +218,7 @@ describe("Don't Peek – rules engine", () => {
     expect(s.knowledge[other].door).toBe('unknown');
 
     // Kopnutie pri odomknutých dverách a prázdnom okne s Baterkou obete -> 0 Sanity, kolo končí
-    // Úspešné kopnutie odhalí odomknutý stav dverí všetkým preživším
+    // Úspešné kopnutie odhalí odomknutý stav dverí všetkým preživším počas roundEnd
     s.windowCard = 'empty';
     s.players[other].items.push({ id: 'fl1', type: 'flashlight' });
     s = applyAction(s, { type: 'USE_BOOT', itemId: 'bt2', target: other });
@@ -227,12 +229,42 @@ describe("Don't Peek – rules engine", () => {
     expect(s.players[other].sanity).toBe(7);
     expect(s.knowledge[actor].door).toBe('unlocked');
     expect(s.knowledge[other].door).toBe('unlocked');
+    expect(s.knowledge[third].door).toBe('unlocked');
 
-    // V novom kole stav dverí aj znalosť hráčov pretrváva (neresetuje sa)
+    // V novom kole sa dvere po úspešnom Kick Out automaticky znova zamknú pre všetkých preživších
     s = applyAction(s, { type: 'NEXT_ROUND' });
-    expect(s.door).toBe('unlocked');
+    expect(s.door).toBe('locked');
+    expect(s.knowledge[actor].door).toBe('locked');
+    expect(s.knowledge[other].door).toBe('locked');
+    expect(s.knowledge[third].door).toBe('locked');
+  });
+
+  it('re-locks door and updates surviving players knowledge when Boot eliminates the target', () => {
+    let s = drawDeckToMain(createGame({ playerCount: 3, seed: 120 }));
+    const actor = s.current;
+    const victim = (actor + 1) % 3;
+    const third = (actor + 2) % 3;
+
+    s.players[actor].items.push({ id: 'k1', type: 'key' }, { id: 'bt1', type: 'boot' });
+    s = applyAction(s, { type: 'USE_KEY', itemId: 'k1', lock: false });
+    s.windowCard = 'monster';
+    s.players[victim].sanity = 4;
+
+    s = applyAction(s, { type: 'USE_BOOT', itemId: 'bt1', target: victim });
+    expect(s.phase).toBe('roundEnd');
+    expect(s.roundResult?.kind).toBe('kick');
+    expect(s.players[victim].alive).toBe(false);
+    expect(s.roundResult?.eliminated).toEqual([victim]);
     expect(s.knowledge[actor].door).toBe('unlocked');
-    expect(s.knowledge[other].door).toBe('unlocked');
+    expect(s.knowledge[third].door).toBe('unlocked');
+
+    s = applyAction(s, { type: 'NEXT_ROUND' });
+    expect(s.door).toBe('locked');
+    expect(s.knowledge[actor].door).toBe('locked');
+    expect(s.knowledge[third].door).toBe('locked');
+    expect(
+      s.log.some((entry) => entry.text.includes('Dvere sa po vykopnutí znova zamkli')),
+    ).toBe(true);
   });
 
   it('keeps other players door knowledge unknown across rounds after USE_KEY when no Boot is used', () => {

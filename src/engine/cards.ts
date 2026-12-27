@@ -61,8 +61,8 @@ export const ITEM_RECIPE: Record<ItemType, string> = {
 
 export const ITEM_DESC: Record<ItemType, string> = {
   flashlight: 'Pasívna. Ak je za oknom prázdno, Peek ani Kick Out ťa nestojí žiadnu Sanity.',
-  key: 'Na svojom ťahu odomkni alebo zamkni dvere (zamknuté sú len na začiatku 1. noci; stav potom pretrváva medzi nocami). Nový stav vidíš len ty.',
-  boot: 'Vykopni súpera von. Funguje len pri odomknutých dverách (v 1. noci sú zamknuté a stav dverí pretrváva medzi nocami) – pri zamknutých sa zničí a stav dverí sa odhalí.',
+  key: 'Na svojom ťahu odomkni alebo zamkni dvere (stav pretrváva medzi nocami, okrem úspešného vykopnutia Topánkou, po ktorom sa dvere pre ďalšiu noc znova zamknú). Nový stav vidíš len ty.',
+  boot: 'Vykopni súpera von. Funguje len pri odomknutých dverách (pri zamknutých sa zničí a stav dverí sa odhalí). Po úspešnom vykopnutí sa dvere pre ďalšiu noc automaticky znova zamknú.',
   axe: 'Vyber si 1 z 2 akcií: zrovnať Sanity všetkých ostatných na tvoju úroveň, alebo rozbiť a zničiť Barikádu vybranému súperovi.',
   barricade:
     'Pasívna. Plná ochrana pred Peekom na konci noci (aj pred Príšerou) – k oknu ide ďalší najnižší. Nechráni pred Topánkou a dá sa rozbiť Sekerou.',

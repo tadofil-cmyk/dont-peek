@@ -85,10 +85,10 @@ export const RulesModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                 <strong>Doťahaný balíček → Peek:</strong> ide hráč s najnižším súčtom bodov <strong>vyložených na stole</strong> (karty v ruke sa do vyhodnotenia nerátajú; žiadna karta nemá 0 bodov). Pri remíze na najnižšom skóre idú k oknu <strong>všetci remizujúci naraz</strong> a každý dostane <strong>plný trest</strong> (poškodenie sa nedelí). Prázdne okno = <strong>−1 Sanity</strong> (Baterka = 0), Príšera = <strong>−4 Sanity</strong>.
               </li>
               <li>
-                <strong>Topánka (Kick Out):</strong> dvere sú zamknuté len na začiatku <strong>1. noci</strong> a ich stav <strong>pretrváva medzi nocami</strong>. Topánka nefunguje, kým ich niekto Kľúčom neodomkne (nový stav po Kľúči zostáva tajný). Pri odomknutých dverách okamžite vyhodnotí okno na vykopnutom, odhalí odomknutý stav dverí preživším a noc končí bez Peeku (ruky nad 6 kariet sa skrátia do limitu). Prázdno = <strong>−2 Sanity</strong> (Baterka = 0), Príšera = <strong>−4 Sanity</strong>.
+                <strong>Topánka (Kick Out):</strong> dvere sú na začiatku <strong>1. noci</strong> zamknuté a ich stav <strong>pretrváva medzi nocami</strong> – okrem úspešného vykopnutia, po ktorom sa pre ďalšiu noc <strong>automaticky znova zamknú</strong>. Topánka nefunguje, kým ich niekto Kľúčom neodomkne (nový stav po Kľúči zostáva tajný). Pri odomknutých dverách okamžite vyhodnotí okno na vykopnutom a noc končí bez Peeku (ruky nad 6 kariet sa skrátia do limitu). Prázdno = <strong>−2 Sanity</strong> (Baterka = 0), Príšera = <strong>−4 Sanity</strong>.
               </li>
               <li>
-                <strong>Reset po noci:</strong> vyložené karty a predmety zanikajú a na ploche sa znova objaví všetkých 5 predmetov. <strong>Karty v ruke zostávajú</strong> (max 6) a na štarte novej noci každý dostane +2 karty. <strong>Stav dverí sa neresetuje</strong> – pretrváva z predchádzajúcej noci.
+                <strong>Reset po noci:</strong> vyložené karty a predmety zanikajú a na ploche sa znova objaví všetkých 5 predmetov. <strong>Karty v ruke zostávajú</strong> (max 6) a na štarte novej noci každý dostane +2 karty. <strong>Stav dverí pretrváva</strong> z predchádzajúcej noci – výnimkou je úspešný <strong>Kick Out</strong>, po ktorom sa dvere pre ďalšiu noc automaticky znova zamknú.
               </li>
             </ul>
             <div className="rules-monster-preview">
