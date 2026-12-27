@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { sound } from '../audio/sound';
 import { ASSETS } from './art';
 
@@ -35,26 +35,11 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({
   onOpenRules,
   onOpenSettings,
 }) => {
-  const [confirmExit, setConfirmExit] = useState(false);
-  const [exited, setExited] = useState(false);
-
   const act = (fn: () => void) => () => {
     sound.unlock();
     sound.playClick();
     fn();
   };
-
-  function handleConfirmExit() {
-    sound.playClick();
-    if (!muted) onToggleMute();
-    setConfirmExit(false);
-    setExited(true);
-    try {
-      window.close();
-    } catch {
-      // Prehliadač nedovolil programaticky zavrieť kartu – ostane zobrazená obrazovka ukončenia.
-    }
-  }
 
   return (
     <div className="menu-screen menu-screen-fullscreen">
@@ -126,14 +111,29 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({
 
       <main className="menu-landing">
         <div className="menu-dock">
-          <button
-            type="button"
-            className="btn menu-cta-play"
-            onClick={act(onNewGame)}
-          >
-            <span>▶ Nová hra</span>
-            <span className="menu-cta-sub">PROTI AI</span>
-          </button>
+          <div className="menu-play-row">
+            <button
+              type="button"
+              className="btn menu-cta-play"
+              onClick={act(onNewGame)}
+            >
+              <span>▶ Nová hra</span>
+              <span className="menu-cta-sub">PROTI AI</span>
+            </button>
+
+            <div className="menu-online-btns">
+              <button type="button" className="btn menu-online-btn" onClick={act(onCreateRoom)}>
+                🏠 Vytvoriť miestnosť
+              </button>
+              <button
+                type="button"
+                className="btn menu-online-btn"
+                onClick={act(onJoinRoom)}
+              >
+                🔑 Pripojiť sa kódom
+              </button>
+            </div>
+          </div>
 
           <div className="menu-secondary-grid">
             <button
@@ -158,81 +158,8 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({
               ? Pravidlá
             </button>
           </div>
-
-          <div className="menu-online-btns">
-            <button type="button" className="btn menu-online-btn" onClick={act(onCreateRoom)}>
-              🏠 Vytvoriť miestnosť
-            </button>
-            <button
-              type="button"
-              className="btn menu-online-btn"
-              onClick={act(onJoinRoom)}
-            >
-              🔑 Pripojiť sa kódom
-            </button>
-          </div>
-
-          <div className="menu-card-footer">
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm menu-exit-btn"
-              onClick={act(() => setConfirmExit(true))}
-            >
-              Koniec
-            </button>
-          </div>
         </div>
       </main>
-
-      {confirmExit && (
-        <div className="modal-backdrop" onClick={() => setConfirmExit(false)}>
-          <div className="modal-box comic-box modal-sm" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-header">
-              <h2>OPUSTIŤ DOM?</h2>
-              <button type="button" className="btn btn-ghost" onClick={() => setConfirmExit(false)}>
-                ✕
-              </button>
-            </div>
-            <p className="muted" style={{ marginBottom: 16 }}>
-              Naozaj chceš ukončiť hru Don&apos;t Peek?
-            </p>
-            <div className="btn-group" style={{ justifyContent: 'center' }}>
-              <button type="button" className="btn btn-danger" onClick={handleConfirmExit}>
-                Áno, ukončiť
-              </button>
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={act(() => setConfirmExit(false))}
-              >
-                Zostať v menu
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {exited && (
-        <div className="modal-backdrop">
-          <div className="modal-box comic-box modal-sm">
-            <h2 style={{ marginBottom: 10 }}>HRA UKONČENÁ</h2>
-            <p className="muted" style={{ marginBottom: 18 }}>
-              Žalúzie zostali zatiahnuté. Teraz môžeš bezpečne zavrieť túto kartu prehliadača, alebo
-              sa vrátiť späť do hry.
-            </p>
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={() => {
-                setExited(false);
-                if (muted) onToggleMute();
-              }}
-            >
-              Vrátiť sa do menu
-            </button>
-          </div>
-        </div>
-      )}
     </div>
   );
 };

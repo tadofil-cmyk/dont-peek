@@ -615,7 +615,7 @@ export function chooseBotAction(view: PlayerView, rand: () => number): Action {
 
   const keyItem = me.items.find((i) => i.type === 'key');
   if (keyItem) {
-    // Ak máme Topánku a chceme teraz kopať, dvere najprv odomkneme (na začiatku kola sú zamknuté)
+    // Ak máme Topánku a chceme teraz kopať, dvere najprv odomkneme (ak ešte nie sú odomknuté)
     if (hasBoot && wantKickNow) {
       if (view.knowledge.door !== 'unlocked') {
         return { type: 'USE_KEY', itemId: keyItem.id, lock: false };
@@ -631,7 +631,7 @@ export function chooseBotAction(view: PlayerView, rand: () => number): Action {
     }
   }
 
-  // Bot nikdy neplytvá Topánkou, keď vie, že dvere sú zamknuté (vrátane začiatku kola pred použitím Kľúča)
+  // Bot nikdy neplytvá Topánkou, keď vie, že dvere sú zamknuté
   const bootItem = me.items.find((i) => i.type === 'boot');
   if (bootItem && view.knowledge.door !== 'locked') {
     const target = pickBestTargetForKick(view, opponents);
@@ -661,14 +661,20 @@ export function chooseBotAction(view: PlayerView, rand: () => number): Action {
 
     for (const opt of craftOpts) {
       let val = itemDesirability(view, ctx, opt.item);
-      const postScore = myScore - opt.pointCost;
-      const riskyDrop = view.deckCount <= 6 && postScore < minOppScore;
+      // Výroba spotrebuje iba karty v ruke, takže priamo neznižuje skóre na stole;
+      // kontrolujeme len, či si ponecháme dosť vyložiteľných bodov v ruke na dobehnutie stola.
+      const remainingPts = sumPoints(hand.filter((c) => !opt.cardIds.includes(c.id)));
+      const maxLayable = Math.min(remainingPts, view.config.cardActionsPerTurn * 4);
+      const riskyDrop =
+        view.deckCount <= 6 &&
+        myScore <= minOppScore &&
+        myScore + maxLayable < minOppScore + 1;
 
       const usableBoot = opt.item === 'boot' && (view.knowledge.door !== 'locked' || hasKey);
       if (riskyDrop && opt.item !== 'barricade' && !usableBoot) {
         val -= 6;
       }
-      val -= opt.pointCost * 0.45;
+      val -= opt.pointCost * 0.35;
       if (val > 2.5 && (!bestCraft || val > bestCraft.score)) {
         bestCraft = { opt, score: val };
       }
@@ -696,11 +702,11 @@ export function chooseBotAction(view: PlayerView, rand: () => number): Action {
 
   // 5. Kartové akcie (max 2 za ťah)
   if (view.turnState.cardActions < view.config.cardActionsPerTurn) {
-    // Rotation (zahraním stratí body karty, hrá len ak sa to oplatí)
+    // Rotation (zahranie z ruky neznižuje skóre na stole, ale minie jednu kartovú akciu)
     const rot = hand.find((c) => c.kind === 'rotation');
     if (rot) {
       const oppPeeked = view.activity.sneakPeekers.some((id) => id !== me.id);
-      const safeToSpend = hasBarricade || myScore - cardPoints(rot) > minOppScore || view.deckCount >= 6;
+      const safeToSpend = hasBarricade || myScore > minOppScore || view.deckCount >= 6;
       if (
         (freshWindow === 'monster' && (likelyLowest || oppKickThreat)) ||
         (oppPeeked && oppKickThreat) ||
@@ -710,20 +716,24 @@ export function chooseBotAction(view: PlayerView, rand: () => number): Action {
       }
     }
 
-    // Steal Blind (4 body -> výmena za náhodnú kartu súpera)
+    // Steal Blind (výmena za náhodnú kartu súpera; akcia neznižuje skóre na stole)
     const steal = hand.find((c) => c.kind === 'steal');
     if (steal) {
       const stealable = opponents.filter((o) => o.handCount > 0);
-      const worthwhile = view.deckCount > 2 || hasBarricade || myScore - 1 > minOppScore;
+      const worthwhile = view.deckCount > 2 || hasBarricade || myScore > minOppScore;
       if (stealable.length > 0 && worthwhile) {
         const target = [...stealable].sort((a, b) => b.handCount - a.handCount)[0];
         return { type: 'PLAY_STEAL', cardId: steal.id, target: target.id };
       }
     }
 
-    // Spy (zahraním stratí 2 body – hrá len ak si to bodovo môže dovoliť)
+    // Spy (zahranie neznižuje skóre na stole, ale minie akciu a možnosť vyložiť 2 b.)
     const spy = hand.find((c) => c.kind === 'spy');
-    if (spy && (view.deckCount >= 5 || hasBarricade) && myScore - cardPoints(spy) >= minOppScore - 1) {
+    if (
+      spy &&
+      (view.deckCount >= 5 || hasBarricade) &&
+      (hasBarricade || myScore >= minOppScore - 1 || view.deckCount >= 8)
+    ) {
       const unspied = opponents
         .filter((o) => o.handCount > 0)
         .sort((a, b) => {

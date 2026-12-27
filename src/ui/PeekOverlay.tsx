@@ -152,13 +152,11 @@ export const PeekOverlay: React.FC<PeekOverlayProps> = ({
           <h2>
             {result.kind === 'kick'
               ? `${kickerName} vykopol ${primaryVictimName} von!`
-              : result.kind === 'nobody'
-                ? 'Všetci sa zabarikádovali!'
-                : isTie
-                  ? `Remíza (${result.triggeringScore} b.)! ${victimNames.join(', ')} idú k oknu...`
-                  : `${primaryVictimName} má najmenej bodov${
-                      result.triggeringScore !== null ? ` (${result.triggeringScore} b.)` : ''
-                    } a ide k oknu...`}
+              : isTie
+                ? `Remíza (${result.triggeringScore} b.)! ${victimNames.join(', ')} idú k oknu...`
+                : `${primaryVictimName} má najmenej bodov${
+                    result.triggeringScore !== null ? ` (${result.triggeringScore} b.)` : ''
+                  } a ide k oknu...`}
           </h2>
           {barricadedNames.length > 0 && (
             <p className="peek-sub">
@@ -236,15 +234,7 @@ export const PeekOverlay: React.FC<PeekOverlayProps> = ({
         {hasRevealed && (
           <div className="peek-summary">
             <div className="peek-outcome-headline">
-              {result.kind === 'nobody' ? (
-                <p>
-                  Nikto sa nepozrel von. Za oknom bolo:{' '}
-                  <strong className={isMonster ? 'txt-danger' : 'txt-safe'}>
-                    {isMonster ? 'PRÍŠERA' : 'prázdno'}
-                  </strong>
-                  .
-                </p>
-              ) : isTie ? (
+              {isTie ? (
                 isMonster ? (
                   <p className="txt-danger">
                     <strong>Remíza na najnižšom skóre ({result.triggeringScore} b.)!</strong>{' '}

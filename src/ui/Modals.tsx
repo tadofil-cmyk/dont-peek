@@ -85,10 +85,10 @@ export const RulesModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                 <strong>Doťahaný balíček → Peek:</strong> ide hráč s najnižším súčtom bodov <strong>vyložených na stole</strong> (karty v ruke sa do vyhodnotenia nerátajú; žiadna karta nemá 0 bodov). Pri remíze na najnižšom skóre idú k oknu <strong>všetci remizujúci naraz</strong> a každý dostane <strong>plný trest</strong> (poškodenie sa nedelí). Prázdne okno = <strong>−1 Sanity</strong> (Baterka = 0), Príšera = <strong>−4 Sanity</strong>.
               </li>
               <li>
-                <strong>Topánka (Kick Out):</strong> dvere sú na začiatku noci vždy <strong>zamknuté</strong>, preto Topánka nefunguje, kým ich niekto Kľúčom neodomkne (nový stav po Kľúči zostáva tajný). Pri odomknutých dverách okamžite vyhodnotí okno na vykopnutom a noc končí bez Peeku. Prázdno = <strong>−2 Sanity</strong> (Baterka = 0), Príšera = <strong>−4 Sanity</strong>.
+                <strong>Topánka (Kick Out):</strong> dvere sú zamknuté len na začiatku <strong>1. noci</strong> a ich stav <strong>pretrváva medzi nocami</strong>. Topánka nefunguje, kým ich niekto Kľúčom neodomkne (nový stav po Kľúči zostáva tajný). Pri odomknutých dverách okamžite vyhodnotí okno na vykopnutom, odhalí odomknutý stav dverí preživším a noc končí bez Peeku (ruky nad 6 kariet sa skrátia do limitu). Prázdno = <strong>−2 Sanity</strong> (Baterka = 0), Príšera = <strong>−4 Sanity</strong>.
               </li>
               <li>
-                <strong>Reset po noci:</strong> vyložené karty a predmety zanikajú a na ploche sa znova objaví všetkých 5 predmetov. <strong>Karty v ruke zostávajú</strong> a na štarte novej noci každý dostane +2 karty. Dvere sú opäť <strong>zamknuté</strong>.
+                <strong>Reset po noci:</strong> vyložené karty a predmety zanikajú a na ploche sa znova objaví všetkých 5 predmetov. <strong>Karty v ruke zostávajú</strong> (max 6) a na štarte novej noci každý dostane +2 karty. <strong>Stav dverí sa neresetuje</strong> – pretrváva z predchádzajúcej noci.
               </li>
             </ul>
             <div className="rules-monster-preview">
@@ -121,7 +121,7 @@ export const RulesModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
           <section>
             <h3>Špeciálne karty (2–5 bodov – žiadna nula!)</h3>
             <p className="muted" style={{ marginTop: 0, marginBottom: 8 }}>
-              Vyber si: zahraj kartu pre jej silný efekt (odhodí sa), alebo si ju nechaj v ruke / vylož
+              Vyber si: zahraj kartu pre jej silný efekt (odhodí sa), alebo ju vylož
               na stôl pre bezpečné body. Špeciálne karty Rotation, Steal Blind a Spy sa
               nedajú použiť v žiadnom recepte (ani ako čísla pre Kľúč); Universal funguje ako žolík
               len z tajnej ruky.

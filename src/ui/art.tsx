@@ -5,7 +5,7 @@ import flashlightImg from '../assets/flashlight.jpg';
 import keysImg from '../assets/keys.jpg';
 import menuBgImg from '../assets/menu-bg.jpg';
 import monsterImg from '../assets/monster.jpg';
-import windowBlindImg from '../assets/window-blind.webp';
+import windowBlindImg from '../assets/window-blind.jpg';
 import type { Color, DoorKnowledge, ItemType, SpecialKind } from '../engine/types';
 
 export const ASSETS = {
@@ -96,10 +96,10 @@ export const SpecialIcon: React.FC<{ kind: SpecialKind; size?: number }> = ({ ki
     case 'rotation':
       return (
         <svg width={size} height={size} viewBox="0 0 40 40" fill="none">
-          <path d="M7 20A13 13 0 0 1 30.5 12.5" stroke="#c89bff" strokeWidth="3" strokeLinecap="round" />
-          <path d="M31 7L32 14L25 13" fill="#c89bff" stroke="#0b0c0e" strokeWidth="1.5" />
-          <path d="M33 20A13 13 0 0 1 9.5 27.5" stroke="#c89bff" strokeWidth="3" strokeLinecap="round" />
-          <path d="M9 33L8 26L15 27" fill="#c89bff" stroke="#0b0c0e" strokeWidth="1.5" />
+          <path d="M7 20A13 13 0 0 1 30.5 12.5" stroke="#8e80ff" strokeWidth="3" strokeLinecap="round" />
+          <path d="M31 7L32 14L25 13" fill="#8e80ff" stroke="#0b0c0e" strokeWidth="1.5" />
+          <path d="M33 20A13 13 0 0 1 9.5 27.5" stroke="#8e80ff" strokeWidth="3" strokeLinecap="round" />
+          <path d="M9 33L8 26L15 27" fill="#8e80ff" stroke="#0b0c0e" strokeWidth="1.5" />
           <ellipse cx="20" cy="20" rx="6.5" ry="4.5" fill="#f3e9d2" stroke="#0b0c0e" strokeWidth="2" />
           <circle cx="20" cy="20" r="2.3" fill="#181224" />
         </svg>
@@ -107,18 +107,18 @@ export const SpecialIcon: React.FC<{ kind: SpecialKind; size?: number }> = ({ ki
     case 'steal':
       return (
         <svg width={size} height={size} viewBox="0 0 40 40" fill="none">
-          <rect x="8" y="6" width="14" height="19" rx="2" fill="#2b0c15" stroke="#f25c78" strokeWidth="2.2" transform="rotate(-10 15 15)" />
-          <path d="M16 25C16 21 20 18 24 19L30 21C32.5 22 33 25 31 28L27 33H17L15 28L16 25Z" fill="#e6ccd3" stroke="#0b0c0e" strokeWidth="2.4" />
+          <rect x="8" y="6" width="14" height="19" rx="2" fill="#102426" stroke="#d4af62" strokeWidth="2.2" transform="rotate(-10 15 15)" />
+          <path d="M16 25C16 21 20 18 24 19L30 21C32.5 22 33 25 31 28L27 33H17L15 28L16 25Z" fill="#f0e6d2" stroke="#0b0c0e" strokeWidth="2.4" />
           <path d="M21 22V28M25 23V28" stroke="#0b0c0e" strokeWidth="1.8" />
         </svg>
       );
     case 'spy':
       return (
         <svg width={size} height={size} viewBox="0 0 40 40" fill="none">
-          <circle cx="17" cy="17" r="10" fill="#2a1630" stroke="#e47ee8" strokeWidth="3" />
-          <ellipse cx="17" cy="17" rx="5.5" ry="3.5" fill="#f8eafc" stroke="#180b1d" strokeWidth="1.8" />
+          <circle cx="17" cy="17" r="10" fill="#34112c" stroke="#ff63cc" strokeWidth="3" />
+          <ellipse cx="17" cy="17" rx="5.5" ry="3.5" fill="#fff0fa" stroke="#180b1d" strokeWidth="1.8" />
           <circle cx="17" cy="17" r="2" fill="#2b0f33" />
-          <path d="M25 25L34 34" stroke="#b99bc9" strokeWidth="4.5" strokeLinecap="round" />
+          <path d="M25 25L34 34" stroke="#f7a6de" strokeWidth="4.5" strokeLinecap="round" />
         </svg>
       );
     case 'universal': {

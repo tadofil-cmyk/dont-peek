@@ -87,7 +87,7 @@ export interface RoundPlayerSummary {
   name: string;
   /** Či bol hráč nažive v momente vyhodnotenia konca kola. */
   wasAlive: boolean;
-  /** Celkové body hráča za kolo (stôl + ruka) pri vyhodnotení. */
+  /** Celkové body hráča za kolo (vyložené karty na stole) pri vyhodnotení. */
   score: number;
   /** Sanity pred vyhodnotením poškodenia na konci kola. */
   sanityBefore: number;
@@ -106,13 +106,13 @@ export interface RoundPlayerSummary {
 }
 
 export interface RoundResult {
-  kind: 'peek' | 'kick' | 'nobody';
+  kind: 'peek' | 'kick';
   round: number;
   /** Primárna obeť (prvá zo zoznamu `victims`, zachované pre spätnú kompatibilitu). */
   victim: number | null;
   /** Všetky obete kola (viac hráčov pri remíze na spúšťacom najnižšom skóre). */
   victims: number[];
-  /** Najnižšie spúšťacie skóre pri Peeku (null pri Kick Out alebo keď sú všetci zabarikádovaní). */
+  /** Najnižšie spúšťacie skóre pri Peeku (null pri Kick Out). */
   triggeringScore: number | null;
   kicker: number | null;
   window: WindowCard;

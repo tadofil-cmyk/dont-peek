@@ -1,6 +1,7 @@
 import {
   ALL_ITEMS,
   cardLabel,
+  cardPoints,
   createDeck,
   isCraftableCard,
   ITEM_NAME,
@@ -386,6 +387,36 @@ function applySanityLoss(s: GameState, player: Player, amount: number): boolean 
   return false;
 }
 
+function trimExcessHandsToLimit(s: GameState): void {
+  const kindRank = (kind: Card['kind']): number => {
+    if (kind === 'number') return 0;
+    if (kind === 'universal') return 2;
+    return 1;
+  };
+  for (const p of alivePlayers(s)) {
+    const excess = p.hand.length - s.config.handLimit;
+    if (excess <= 0) continue;
+    const sorted = [...p.hand].sort((a, b) => {
+      const diff = cardPoints(a) - cardPoints(b);
+      if (diff !== 0) return diff;
+      return kindRank(a.kind) - kindRank(b.kind);
+    });
+    const toDiscard = sorted.slice(0, excess);
+    const discardIds = new Set(toDiscard.map((c) => c.id));
+    p.hand = p.hand.filter((c) => !discardIds.has(c.id));
+    s.discard.push(...toDiscard);
+    const word =
+      excess === 1 ? 'prebytočnú kartu' : excess >= 2 && excess <= 4 ? 'prebytočné karty' : 'prebytočných kariet';
+    pushLog(
+      s,
+      `${p.name} po ukončení noci odhodil ${excess} ${word} do limitu ${s.config.handLimit} (${toDiscard.map(cardLabel).join(', ')}).`,
+      'info',
+      'all',
+    );
+    pushEvent(s, { type: 'discardExcess', player: p.id, cards: toDiscard }, 'all');
+  }
+}
+
 function finishRound(s: GameState): void {
   // Všetky vyložené karty a predmety zanikajú; karty v ruke ostávajú
   for (const p of s.players) {
@@ -494,41 +525,6 @@ function resolvePeek(s: GameState): void {
       triggeringScore = score;
       break;
     }
-  }
-
-  if (victims.length === 0) {
-    pushLog(
-      s,
-      `Všetci sa zabarikádovali! Nikto sa nepozrel. Za oknom bolo: ${WINDOW_NAME[windowCard]}.`,
-      'round',
-    );
-    const playerSummaries = buildRoundPlayerSummaries(s, {
-      aliveBefore,
-      scoresBefore,
-      sanityBefore,
-      victims: new Set(),
-      barricaded: new Set(barricaded),
-      flashlightUsers: new Set(),
-      damageByPlayer: new Map(),
-      eliminated: new Set(),
-    });
-    s.roundResult = {
-      kind: 'nobody',
-      round: s.round,
-      victim: null,
-      victims: [],
-      triggeringScore: null,
-      kicker: null,
-      window: windowCard,
-      sanityLoss: 0,
-      flashlightUsed: false,
-      flashlightUsers: [],
-      barricaded,
-      eliminated: [],
-      playerSummaries,
-    };
-    finishRound(s);
-    return;
   }
 
   if (victims.length > 1) {
@@ -1147,6 +1143,10 @@ export function applyAction(state: GameState, action: Action): GameState {
         eliminated,
         playerSummaries,
       };
+      for (const p of alivePlayers(s)) {
+        s.knowledge[p.id].door = 'unlocked';
+      }
+      trimExcessHandsToLimit(s);
       finishRound(s);
       return s;
     }

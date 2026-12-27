@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { chooseBotAction } from '../ai/bot';
 import { sound } from '../audio/sound';
 import {
+  cardLabel,
+  cardPoints,
   getCraftableItems,
   isCraftableCard,
   isNumber,
@@ -81,6 +83,7 @@ interface GameScreenProps {
 type PendingMode =
   | { kind: 'none' }
   | { kind: 'craft'; selectedIds: string[] }
+  | { kind: 'confirmLayDown'; cardId: string }
   | { kind: 'targetSteal'; cardId: string }
   | { kind: 'targetSpy'; cardId: string }
   | { kind: 'targetBoot'; itemId: string }
@@ -130,6 +133,12 @@ export const GameScreen: React.FC<GameScreenProps> = ({
   const [showGameMenu, setShowGameMenu] = useState(false);
   const [showNotebook, setShowNotebook] = useState(false);
   const [showLogModal, setShowLogModal] = useState(false);
+  const [hasUnreadLog, setHasUnreadLog] = useState(false);
+  const [hasUnreadIntel, setHasUnreadIntel] = useState(false);
+  const showLogModalRef = useRef(false);
+  const showNotebookRef = useRef(false);
+  showLogModalRef.current = showLogModal;
+  showNotebookRef.current = showNotebook;
   const [inspectedItem, setInspectedItem] = useState<ItemType | null>(null);
   const [peekAckRound, setPeekAckRound] = useState<number>(0);
   const [spyPopup, setSpyPopup] = useState<{ targetName: string; cards: Card[] } | null>(null);
@@ -225,6 +234,14 @@ export const GameScreen: React.FC<GameScreenProps> = ({
     }
   }, [isMyTurn, view.phase]);
 
+  // Ochrana pred neaktuálnym ID karty v confirmLayDown režime
+  useEffect(() => {
+    if (mode.kind !== 'confirmLayDown') return;
+    if (!myHand.some((c) => c.id === mode.cardId)) {
+      setMode({ kind: 'none' });
+    }
+  }, [mode, myHand]);
+
   // Synchronizácia výberu kariet pri vstupe/výstupe z fázy odhadzovania
   useEffect(() => {
     setDiscardSelectedIds([]);
@@ -272,6 +289,37 @@ export const GameScreen: React.FC<GameScreenProps> = ({
     lastEventSeqRef.current = fresh[fresh.length - 1].seq;
 
     for (const ev of fresh) {
+      if (
+        !showLogModalRef.current &&
+        (ev.type === 'spy' ||
+          ev.type === 'spyResult' ||
+          ev.type === 'sneakPeek' ||
+          ev.type === 'sneakPeekResult' ||
+          ev.type === 'steal' ||
+          ev.type === 'stealResult' ||
+          ev.type === 'key' ||
+          ev.type === 'keyResult' ||
+          ev.type === 'rotation' ||
+          ev.type === 'kickFail' ||
+          ev.type === 'axe' ||
+          ev.type === 'axeBreakBarricade')
+      ) {
+        setHasUnreadLog(true);
+      }
+      if (
+        !showNotebookRef.current &&
+        (ev.type === 'spy' ||
+          ev.type === 'spyResult' ||
+          ev.type === 'sneakPeek' ||
+          ev.type === 'sneakPeekResult' ||
+          ev.type === 'steal' ||
+          ev.type === 'stealResult' ||
+          ev.type === 'key' ||
+          ev.type === 'keyResult' ||
+          ev.type === 'rotation')
+      ) {
+        setHasUnreadIntel(true);
+      }
       switch (ev.type) {
         case 'draw':
         case 'layDown':
@@ -470,7 +518,12 @@ export const GameScreen: React.FC<GameScreenProps> = ({
     }
 
     if (card.kind === 'number' || card.kind === 'universal') {
-      dispatch({ type: 'LAY_DOWN', cardId: card.id });
+      if (mode.kind === 'confirmLayDown' && mode.cardId === card.id) {
+        dispatch({ type: 'LAY_DOWN', cardId: card.id });
+      } else {
+        sound.playClick();
+        setMode({ kind: 'confirmLayDown', cardId: card.id });
+      }
       return;
     }
 
@@ -685,6 +738,38 @@ export const GameScreen: React.FC<GameScreenProps> = ({
           <span className="turn-pill">{turnBadgeText}</span>
         </div>
         <div className="top-bar-right">
+          <div className="quick-intel-pill" role="group" aria-label="Rýchly prístup">
+            <button
+              type="button"
+              className="btn btn-sm btn-secondary quick-intel-btn quick-log-btn"
+              onClick={() => {
+                sound.unlock();
+                sound.playClick();
+                setHasUnreadLog(false);
+                setShowLogModal(true);
+              }}
+              aria-label="Záznam noci"
+              title="Záznam noci"
+            >
+              <span aria-hidden="true">📜</span>
+              {hasUnreadLog && <span className="unread-dot" aria-label="Nové udalosti" />}
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm btn-secondary quick-intel-btn quick-notebook-btn"
+              onClick={() => {
+                sound.unlock();
+                sound.playClick();
+                setHasUnreadIntel(false);
+                setShowNotebook(true);
+              }}
+              aria-label="Detektívny zápisník"
+              title="Detektívny zápisník"
+            >
+              <span aria-hidden="true">📓</span>
+              {hasUnreadIntel && <span className="unread-dot" aria-label="Nové informácie" />}
+            </button>
+          </div>
           <button
             type="button"
             className={`btn btn-sm game-menu-trigger ${showGameMenu ? 'btn-primary' : 'btn-secondary'}`}
@@ -904,6 +989,11 @@ export const GameScreen: React.FC<GameScreenProps> = ({
               </span>
             )}
           </div>
+          {isDrawing && (
+            <div className="mobile-draw-pill" role="status">
+              🃏 DOBRANIE: Vyber kartu z ponuky vľavo alebo z balíčka
+            </div>
+          )}
           <div
             role="button"
             tabIndex={canSneakPeek || blindPeek?.phase === 'open' ? 0 : -1}
@@ -1224,6 +1314,38 @@ export const GameScreen: React.FC<GameScreenProps> = ({
               </div>
             </div>
           )}
+
+          {mode.kind === 'confirmLayDown' && (() => {
+            const targetCard = myHand.find((c) => c.id === mode.cardId);
+            if (!targetCard) return null;
+            const pts = cardPoints(targetCard);
+            return (
+              <div className="context-row">
+                <span>
+                  <strong>{cardLabel(targetCard)} (+{pts} b.):</strong> ťukni na kartu znova alebo potvrď vyloženie na stôl.
+                </span>
+                <div className="btn-group">
+                  <button
+                    type="button"
+                    className="btn btn-safe btn-sm"
+                    onClick={() => dispatch({ type: 'LAY_DOWN', cardId: mode.cardId })}
+                  >
+                    ✓ Vyložiť (+{pts} b.)
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => {
+                      sound.playClick();
+                      setMode({ kind: 'none' });
+                    }}
+                  >
+                    Zrušiť
+                  </button>
+                </div>
+              </div>
+            );
+          })()}
 
           {mode.kind === 'confirmRotation' && (
             <div className="context-row">
@@ -1572,6 +1694,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
                   const selected =
                     (isDiscarding && discardSelectedIds.includes(c.id)) ||
                     (mode.kind === 'craft' && mode.selectedIds.includes(c.id)) ||
+                    (mode.kind === 'confirmLayDown' && mode.cardId === c.id) ||
                     (mode.kind === 'confirmRotation' && mode.cardId === c.id) ||
                     (mode.kind === 'targetSteal' && mode.cardId === c.id) ||
                     (mode.kind === 'targetSpy' && mode.cardId === c.id);
@@ -1599,11 +1722,13 @@ export const GameScreen: React.FC<GameScreenProps> = ({
                       badge={
                         isDiscarding && discardSelectedIds.includes(c.id)
                           ? 'ODHODIŤ'
-                          : isMyTurn && view.phase === 'main' && mode.kind === 'none' && !isNumber(c) && c.kind !== 'universal'
-                            ? SPECIAL_NAME[c.kind] === 'Rotation'
-                              ? 'AKCIA'
-                              : 'CIEĽ'
-                            : undefined
+                          : mode.kind === 'confirmLayDown' && mode.cardId === c.id
+                            ? 'VYLOŽIŤ?'
+                            : isMyTurn && view.phase === 'main' && mode.kind === 'none' && !isNumber(c) && c.kind !== 'universal'
+                              ? SPECIAL_NAME[c.kind] === 'Rotation'
+                                ? 'AKCIA'
+                                : 'CIEĽ'
+                              : undefined
                       }
                       onClick={() => handleHandCardClick(c)}
                     />
@@ -1729,6 +1854,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
                 onClick={() => {
                   sound.playClick();
                   setShowGameMenu(false);
+                  setHasUnreadIntel(false);
                   setShowNotebook(true);
                 }}
               >
@@ -1740,6 +1866,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
                 onClick={() => {
                   sound.playClick();
                   setShowGameMenu(false);
+                  setHasUnreadLog(false);
                   setShowLogModal(true);
                 }}
               >

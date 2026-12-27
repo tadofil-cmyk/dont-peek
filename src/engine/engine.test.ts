@@ -215,6 +215,7 @@ describe("Don't Peek – rules engine", () => {
     expect(s.knowledge[other].door).toBe('unknown');
 
     // Kopnutie pri odomknutých dverách a prázdnom okne s Baterkou obete -> 0 Sanity, kolo končí
+    // Úspešné kopnutie odhalí odomknutý stav dverí všetkým preživším
     s.windowCard = 'empty';
     s.players[other].items.push({ id: 'fl1', type: 'flashlight' });
     s = applyAction(s, { type: 'USE_BOOT', itemId: 'bt2', target: other });
@@ -223,12 +224,97 @@ describe("Don't Peek – rules engine", () => {
     expect(s.roundResult?.flashlightUsed).toBe(true);
     expect(s.roundResult?.sanityLoss).toBe(0);
     expect(s.players[other].sanity).toBe(7);
+    expect(s.knowledge[actor].door).toBe('unlocked');
+    expect(s.knowledge[other].door).toBe('unlocked');
 
     // V novom kole stav dverí aj znalosť hráčov pretrváva (neresetuje sa)
     s = applyAction(s, { type: 'NEXT_ROUND' });
     expect(s.door).toBe('unlocked');
     expect(s.knowledge[actor].door).toBe('unlocked');
+    expect(s.knowledge[other].door).toBe('unlocked');
+  });
+
+  it('keeps other players door knowledge unknown across rounds after USE_KEY when no Boot is used', () => {
+    let s = drawDeckToMain(createGame({ playerCount: 3, seed: 118 }));
+    const actor = s.current;
+    const other = (actor + 1) % 3;
+
+    s.players[actor].items.push({ id: 'k1', type: 'key' });
+    s = applyAction(s, { type: 'USE_KEY', itemId: 'k1', lock: false });
+    expect(s.door).toBe('unlocked');
+    expect(s.knowledge[actor].door).toBe('unlocked');
     expect(s.knowledge[other].door).toBe('unknown');
+
+    s.deck = [];
+    s.windowCard = 'empty';
+    s = applyAction(s, { type: 'END_TURN' });
+    expect(s.phase).toBe('roundEnd');
+    expect(s.roundResult?.kind).toBe('peek');
+
+    s = applyAction(s, { type: 'NEXT_ROUND' });
+    expect(s.door).toBe('unlocked');
+    expect(s.knowledge[actor].door).toBe('unlocked');
+    expect(s.knowledge[other].door).toBe('unknown');
+  });
+
+  it('trims excess hands to handLimit on Kick Out round end while conserving all 48 cards', () => {
+    let s = drawDeckToMain(createGame({ playerCount: 3, seed: 119 }));
+    const actor = s.current;
+    const other = (actor + 1) % 3;
+    const third = (actor + 2) % 3;
+
+    // Rozdelíme 18 kariet ruky tak, aby boli všetky unikátne zo skutočného balíčka
+    const pool = [...s.deck];
+    const take = (n: number) => pool.splice(0, n);
+    s.players[actor].hand = take(8).map((c, idx) =>
+      c.kind === 'number' ? { ...c, value: (idx % 4) + 1 } : c,
+    );
+    s.players[other].hand = take(7);
+    s.players[third].hand = take(3);
+    s.deck = pool;
+    s.discard = [];
+    s.market = [];
+    s.players[actor].table = [];
+    s.players[other].table = [];
+    s.players[third].table = [];
+    s.door = 'unlocked';
+    s.windowCard = 'empty';
+    s.players[actor].items.push({ id: 'bt-trim', type: 'boot' });
+
+    const actorExpectedTrim = [...s.players[actor].hand]
+      .sort((a, b) => {
+        const diff = cardPoints(a) - cardPoints(b);
+        if (diff !== 0) return diff;
+        const rank = (k: Card['kind']) => (k === 'number' ? 0 : k === 'universal' ? 2 : 1);
+        return rank(a.kind) - rank(b.kind);
+      })
+      .slice(0, 2)
+      .map((c) => c.id);
+
+    const discardCountBefore = s.discard.length;
+    s = applyAction(s, { type: 'USE_BOOT', itemId: 'bt-trim', target: other });
+    expect(s.phase).toBe('roundEnd');
+    expect(s.roundResult?.kind).toBe('kick');
+    expect(s.players[actor].hand.length).toBe(s.config.handLimit);
+    expect(s.players[other].hand.length).toBe(s.config.handLimit);
+    expect(s.players[third].hand.length).toBe(3);
+    expect(s.discard.length).toBe(discardCountBefore + 3);
+    for (const id of actorExpectedTrim) {
+      expect(s.discard.some((c) => c.id === id)).toBe(true);
+      expect(s.players[actor].hand.some((c) => c.id === id)).toBe(false);
+    }
+
+    s = applyAction(s, { type: 'NEXT_ROUND' });
+    expect(s.players[actor].hand.length).toBe(8);
+    expect(s.players[other].hand.length).toBe(8);
+    expect(s.players[third].hand.length).toBe(5);
+    const allIds = new Set<string>([
+      ...s.deck.map((c) => c.id),
+      ...s.market.map((c) => c.id),
+      ...s.discard.map((c) => c.id),
+      ...s.players.flatMap((p) => [...p.hand, ...p.table].map((c) => c.id)),
+    ]);
+    expect(allIds.size).toBe(48);
   });
 
   it('bot does not waste Boot while doors are locked, and unlocks with Key first before kicking', () => {

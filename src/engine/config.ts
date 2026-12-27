@@ -1,4 +1,4 @@
-export const APP_VERSION = '1.12';
+export const APP_VERSION = '1.13';
 
 // Ladiace konštanty – GDD kap. 15.1
 export interface GameConfig {

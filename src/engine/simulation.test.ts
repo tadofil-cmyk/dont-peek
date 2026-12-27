@@ -9,7 +9,6 @@ describe('Bot simulations (sanity check & pacing)', () => {
     const rounds: number[] = [];
     let kicks = 0;
     let peeks = 0;
-    let nobody = 0;
     let crafts = 0;
 
     for (const playerCount of [3, 4, 5]) {
@@ -25,7 +24,6 @@ describe('Bot simulations (sanity check & pacing)', () => {
             if (playerCount === 4) {
               if (state.roundResult?.kind === 'kick') kicks++;
               if (state.roundResult?.kind === 'peek') peeks++;
-              if (state.roundResult?.kind === 'nobody') nobody++;
             }
             state = applyAction(state, { type: 'NEXT_ROUND' });
             continue;
@@ -64,7 +62,7 @@ describe('Bot simulations (sanity check & pacing)', () => {
 
     const avgRounds = rounds.reduce((a, b) => a + b, 0) / rounds.length;
     console.log(
-      `[Sim 30x 4P] avgRounds=${avgRounds.toFixed(1)}, min=${Math.min(...rounds)}, max=${Math.max(...rounds)}, peeks=${peeks}, kicks=${kicks}, nobody=${nobody}, crafts=${crafts}`,
+      `[Sim 30x 4P] avgRounds=${avgRounds.toFixed(1)}, min=${Math.min(...rounds)}, max=${Math.max(...rounds)}, peeks=${peeks}, kicks=${kicks}, crafts=${crafts}`,
     );
     expect(avgRounds).toBeGreaterThan(2);
     expect(avgRounds).toBeLessThan(30);
