@@ -4,6 +4,7 @@ import {
   ALL_ITEMS,
   cardPoints,
   createDeck,
+  findDefaultCraftIds,
   getCraftableItems,
   sumPoints,
   validRecipes,
@@ -30,13 +31,13 @@ function drawDeckToMain(s: GameState): GameState {
 }
 
 describe("Don't Peek – rules engine", () => {
-  it('deck has 48 cards (32 colored + 16 special)', () => {
+  it('deck has 46 cards (32 colored + 14 special, 2 Spy)', () => {
     const deck = createDeck();
-    expect(deck.length).toBe(48);
+    expect(deck.length).toBe(46);
     expect(deck.filter((c) => c.kind === 'number').length).toBe(32);
     expect(deck.filter((c) => c.kind === 'rotation').length).toBe(4);
     expect(deck.filter((c) => c.kind === 'steal').length).toBe(4);
-    expect(deck.filter((c) => c.kind === 'spy').length).toBe(4);
+    expect(deck.filter((c) => c.kind === 'spy').length).toBe(2);
     expect(deck.filter((c) => c.kind === 'universal').length).toBe(4);
   });
 
@@ -53,10 +54,10 @@ describe("Don't Peek – rules engine", () => {
     for (const p of s.players) {
       expect(p.hand.length).toBe(2);
     }
-    expect(s.deck.length).toBe(48 - 8 - 3);
+    expect(s.deck.length).toBe(46 - 8 - 3);
   });
 
-  it('open Market draw gives chosen card, immediately refills slot from deck, and conserves all 48 cards', () => {
+  it('open Market draw gives chosen card, immediately refills slot from deck, and conserves all 46 cards', () => {
     let s = createGame({ playerCount: 4, seed: 99 });
     const starter = s.current;
     const deckBefore = s.deck.length;
@@ -73,14 +74,14 @@ describe("Don't Peek – rules engine", () => {
     expect(s.market[1].id).toBe(topDeck.id); // doplnená priamo na uvoľnené miesto
     expect(s.deck.length).toBe(deckBefore - 1);
 
-    // Konzervácia všetkých 48 kariet
+    // Konzervácia všetkých 46 kariet
     const allIds = new Set<string>([
       ...s.deck.map((c) => c.id),
       ...s.market.map((c) => c.id),
       ...s.discard.map((c) => c.id),
       ...s.players.flatMap((p) => [...p.hand, ...p.table].map((c) => c.id)),
     ]);
-    expect(allIds.size).toBe(48);
+    expect(allIds.size).toBe(46);
   });
 
   it('bot strategically selects a Market card that completes an available item', () => {
@@ -257,7 +258,7 @@ describe("Don't Peek – rules engine", () => {
     expect(s.knowledge[other].door).toBe('unknown');
   });
 
-  it('trims excess hands to handLimit on Kick Out round end while conserving all 48 cards', () => {
+  it('trims excess hands to handLimit on Kick Out round end while conserving all 46 cards', () => {
     let s = drawDeckToMain(createGame({ playerCount: 3, seed: 119 }));
     const actor = s.current;
     const other = (actor + 1) % 3;
@@ -314,7 +315,7 @@ describe("Don't Peek – rules engine", () => {
       ...s.discard.map((c) => c.id),
       ...s.players.flatMap((p) => [...p.hand, ...p.table].map((c) => c.id)),
     ]);
-    expect(allIds.size).toBe(48);
+    expect(allIds.size).toBe(46);
   });
 
   it('bot does not waste Boot while doors are locked, and unlocks with Key first before kicking', () => {
@@ -1020,6 +1021,38 @@ describe("Don't Peek – rules engine", () => {
     ];
     const actOver = chooseBotAction(getPlayerView(sOver, bot3.id), makeRng(17));
     expect(actOver).toEqual({ type: 'DISCARD_EXCESS', cardIds: ['b2'] });
+  });
+
+  it('findDefaultCraftIds selects lowest color cards, fills with Universals, and handles Key', () => {
+    const colorHand: Card[] = [
+      cardN('b4', 'blue', 4),
+      cardN('b1', 'blue', 1),
+      cardN('b3', 'blue', 3),
+      cardN('b2', 'blue', 2),
+      cardN('b4b', 'blue', 4),
+      { id: 'u1', kind: 'universal' },
+    ];
+    expect(findDefaultCraftIds(colorHand, 'flashlight', 2)).toEqual(['b1', 'b2', 'b3', 'b4']);
+
+    const uniHand: Card[] = [
+      cardN('r4', 'red', 4),
+      cardN('r2', 'red', 2),
+      { id: 'u1', kind: 'universal' },
+      { id: 'u2', kind: 'universal' },
+      { id: 'u3', kind: 'universal' },
+    ];
+    expect(findDefaultCraftIds(uniHand, 'boot', 2)).toEqual(['r2', 'r4', 'u1', 'u2']);
+
+    const keyHand: Card[] = [
+      cardN('g1', 'green', 1),
+      cardN('b3', 'blue', 3),
+      cardN('r3', 'red', 3),
+      cardN('y3', 'yellow', 3),
+      { id: 'u1', kind: 'universal' },
+      { id: 'sp1', kind: 'spy' },
+    ];
+    expect(findDefaultCraftIds(keyHand, 'key', 2)).toEqual(['b3', 'r3', 'y3', 'u1']);
+    expect(findDefaultCraftIds(keyHand, 'axe', 2)).toEqual([]);
   });
 
   it('assigns random unique role/character identities to all players at game start', () => {

@@ -2,8 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { chooseBotAction } from '../ai/bot';
 import { sound } from '../audio/sound';
 import {
-  cardLabel,
-  cardPoints,
+  findDefaultCraftIds,
   getCraftableItems,
   isCraftableCard,
   isNumber,
@@ -83,7 +82,7 @@ interface GameScreenProps {
 type PendingMode =
   | { kind: 'none' }
   | { kind: 'craft'; selectedIds: string[] }
-  | { kind: 'confirmLayDown'; cardId: string }
+  | { kind: 'selectedCard'; cardId: string }
   | { kind: 'targetSteal'; cardId: string }
   | { kind: 'targetSpy'; cardId: string }
   | { kind: 'targetBoot'; itemId: string }
@@ -91,6 +90,42 @@ type PendingMode =
   | { kind: 'keyChoice'; itemId: string }
   | { kind: 'axeChoice'; itemId: string }
   | { kind: 'targetAxeBarricade'; itemId: string };
+
+type DragTarget =
+  | { kind: 'table' }
+  | { kind: 'window' }
+  | { kind: 'opponent'; oppId: number };
+
+interface DragState {
+  card: Card;
+  pointerId: number;
+  x: number;
+  y: number;
+  offsetX: number;
+  offsetY: number;
+  width: number;
+  height: number;
+  hoverTarget: DragTarget | null;
+}
+
+interface PendingPointerDrag {
+  card: Card;
+  pointerId: number;
+  pointerType: string;
+  startX: number;
+  startY: number;
+  offsetX: number;
+  offsetY: number;
+  width: number;
+  height: number;
+  allowTouchScroll: boolean;
+}
+
+function pointInElement(x: number, y: number, el: HTMLElement | null, pad = 0): boolean {
+  if (!el) return false;
+  const r = el.getBoundingClientRect();
+  return x >= r.left - pad && x <= r.right + pad && y >= r.top - pad && y <= r.bottom + pad;
+}
 
 interface Callout {
   id: number;
@@ -149,12 +184,24 @@ export const GameScreen: React.FC<GameScreenProps> = ({
   const [discardSelectedIds, setDiscardSelectedIds] = useState<string[]>([]);
   const [discardMinimized, setDiscardMinimized] = useState(false);
   const [discardSubmitting, setDiscardSubmitting] = useState(false);
+  const [dragState, setDragState] = useState<DragState | null>(null);
 
   const aiRandRef = useRef<() => number>(makeRng(randomSeed()));
   const initialEvents = remoteView?.events ?? initialState?.events ?? [];
   const lastEventSeqRef = useRef<number>(initialEvents[initialEvents.length - 1]?.seq ?? 0);
   const logEndRef = useRef<HTMLDivElement | null>(null);
   const blindTimersRef = useRef<number[]>([]);
+  const zoneTableRef = useRef<HTMLDivElement | null>(null);
+  const windowStageRef = useRef<HTMLDivElement | null>(null);
+  const handStripRef = useRef<HTMLDivElement | null>(null);
+  const opponentRefs = useRef<Record<number, HTMLDivElement | null>>({});
+  const dragPendingRef = useRef<PendingPointerDrag | null>(null);
+  const dragStateRef = useRef<DragState | null>(null);
+  const suppressClickUntilRef = useRef<number>(0);
+  const dragCleanupRef = useRef<(() => void) | null>(null);
+  const opponentsRef = useRef<PublicPlayerView[]>([]);
+  const dispatchRef = useRef<(action: Action) => void>(() => {});
+  dragStateRef.current = dragState;
 
   const clearBlindTimers = useCallback(() => {
     for (const id of blindTimersRef.current) window.clearTimeout(id);
@@ -226,6 +273,21 @@ export const GameScreen: React.FC<GameScreenProps> = ({
   const myHand = me.hand ?? [];
   const excessHandCount = Math.max(0, myHand.length - view.config.handLimit);
   const myScore = sumPoints(me.table);
+  opponentsRef.current = opponents;
+
+  const canPlayHandCard =
+    isMyTurn &&
+    view.phase === 'main' &&
+    mode.kind !== 'craft' &&
+    view.turnState.cardActions < view.config.cardActionsPerTurn;
+
+  const selectedHandCardId =
+    mode.kind === 'selectedCard' ||
+    mode.kind === 'confirmRotation' ||
+    mode.kind === 'targetSteal' ||
+    mode.kind === 'targetSpy'
+      ? mode.cardId
+      : null;
 
   // Keď sa skončí náš ťah alebo zmení fáza, vyresetujeme lokálny rozpracovaný výber
   useEffect(() => {
@@ -234,13 +296,51 @@ export const GameScreen: React.FC<GameScreenProps> = ({
     }
   }, [isMyTurn, view.phase]);
 
-  // Ochrana pred neaktuálnym ID karty v confirmLayDown režime
+  // Ochrana pred neaktuálnym ID vybranej karty z ruky
   useEffect(() => {
-    if (mode.kind !== 'confirmLayDown') return;
-    if (!myHand.some((c) => c.id === mode.cardId)) {
+    if (selectedHandCardId === null) return;
+    if (!myHand.some((c) => c.id === selectedHandCardId)) {
       setMode({ kind: 'none' });
     }
-  }, [mode, myHand]);
+  }, [selectedHandCardId, myHand]);
+
+  // Zrušenie aktuálneho výberu klávesou Escape (keď nie je otvorený žiadny modál)
+  useEffect(() => {
+    if (mode.kind === 'none') return;
+    if (showGameMenu || showNotebook || showLogModal || inspectedItem || spyPopup) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMode({ kind: 'none' });
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [mode.kind, showGameMenu, showNotebook, showLogModal, inspectedItem, spyPopup]);
+
+  const stopPointerDrag = useCallback(() => {
+    dragPendingRef.current = null;
+    dragStateRef.current = null;
+    setDragState(null);
+    if (dragCleanupRef.current) {
+      dragCleanupRef.current();
+      dragCleanupRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!canPlayHandCard) {
+      stopPointerDrag();
+    }
+  }, [canPlayHandCard, stopPointerDrag]);
+
+  useEffect(() => () => stopPointerDrag(), [stopPointerDrag]);
+
+  useEffect(() => {
+    if (!dragState) return;
+    const onTouchMove = (e: TouchEvent) => {
+      e.preventDefault();
+    };
+    window.addEventListener('touchmove', onTouchMove, { passive: false });
+    return () => window.removeEventListener('touchmove', onTouchMove);
+  }, [dragState !== null]);
 
   // Synchronizácia výberu kariet pri vstupe/výstupe z fázy odhadzovania
   useEffect(() => {
@@ -444,6 +544,163 @@ export const GameScreen: React.FC<GameScreenProps> = ({
     setMode({ kind: 'none' });
     setGame((prev) => (prev ? applyAction(prev, action) : prev));
   }
+  dispatchRef.current = dispatch;
+
+  function resolveDropTarget(x: number, y: number, card: Card): DragTarget | null {
+    if (pointInElement(x, y, zoneTableRef.current, 8)) {
+      return { kind: 'table' };
+    }
+    if (card.kind === 'rotation' && pointInElement(x, y, windowStageRef.current, 6)) {
+      return { kind: 'window' };
+    }
+    if (card.kind === 'steal' || card.kind === 'spy') {
+      for (const opp of opponentsRef.current) {
+        if (!opp.alive) continue;
+        if (card.kind === 'steal' && opp.handCount === 0) continue;
+        if (pointInElement(x, y, opponentRefs.current[opp.id] ?? null, 6)) {
+          return { kind: 'opponent', oppId: opp.id };
+        }
+      }
+    }
+    return null;
+  }
+
+  function handleHandCardPointerDown(e: React.PointerEvent<HTMLButtonElement>, card: Card) {
+    if (!canPlayHandCard) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+
+    stopPointerDrag();
+
+    const rect = e.currentTarget.getBoundingClientRect();
+    const strip = handStripRef.current;
+    const allowTouchScroll = Boolean(strip && strip.scrollWidth > strip.clientWidth + 4);
+
+    const pending: PendingPointerDrag = {
+      card,
+      pointerId: e.pointerId,
+      pointerType: e.pointerType,
+      startX: e.clientX,
+      startY: e.clientY,
+      offsetX: e.clientX - rect.left,
+      offsetY: e.clientY - rect.top,
+      width: rect.width,
+      height: rect.height,
+      allowTouchScroll,
+    };
+    dragPendingRef.current = pending;
+
+    const cleanup = () => {
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerCancel);
+      window.removeEventListener('blur', onWindowBlur);
+    };
+
+    const onPointerMove = (ev: PointerEvent) => {
+      const active = dragStateRef.current;
+      if (active) {
+        if (ev.pointerId !== active.pointerId) return;
+        const hoverTarget = resolveDropTarget(ev.clientX, ev.clientY, active.card);
+        const next: DragState = {
+          ...active,
+          x: ev.clientX,
+          y: ev.clientY,
+          hoverTarget,
+        };
+        dragStateRef.current = next;
+        setDragState(next);
+        return;
+      }
+
+      const p = dragPendingRef.current;
+      if (!p || ev.pointerId !== p.pointerId) return;
+      const dx = ev.clientX - p.startX;
+      const dy = ev.clientY - p.startY;
+      const threshold = p.pointerType === 'touch' ? 10 : 7;
+
+      if (Math.hypot(dx, dy) < threshold) return;
+
+      if (p.pointerType === 'touch' && p.allowTouchScroll && Math.abs(dx) > Math.abs(dy) * 1.4) {
+        stopPointerDrag();
+        return;
+      }
+
+      dragPendingRef.current = null;
+      sound.playClick();
+      setMode({ kind: 'none' });
+      const started: DragState = {
+        card: p.card,
+        pointerId: p.pointerId,
+        x: ev.clientX,
+        y: ev.clientY,
+        offsetX: p.offsetX,
+        offsetY: p.offsetY,
+        width: p.width,
+        height: p.height,
+        hoverTarget: resolveDropTarget(ev.clientX, ev.clientY, p.card),
+      };
+      dragStateRef.current = started;
+      setDragState(started);
+    };
+
+    const onPointerUp = (ev: PointerEvent) => {
+      const active = dragStateRef.current;
+      const p = dragPendingRef.current;
+      if (active && ev.pointerId === active.pointerId) {
+        suppressClickUntilRef.current = Date.now() + 250;
+        const dropTarget = resolveDropTarget(ev.clientX, ev.clientY, active.card);
+        stopPointerDrag();
+        if (!dropTarget) return;
+        if (dropTarget.kind === 'table') {
+          dispatchRef.current({ type: 'LAY_DOWN', cardId: active.card.id });
+        } else if (dropTarget.kind === 'window' && active.card.kind === 'rotation') {
+          dispatchRef.current({ type: 'PLAY_ROTATION', cardId: active.card.id });
+        } else if (dropTarget.kind === 'opponent') {
+          if (active.card.kind === 'steal') {
+            dispatchRef.current({
+              type: 'PLAY_STEAL',
+              cardId: active.card.id,
+              target: dropTarget.oppId,
+            });
+          } else if (active.card.kind === 'spy') {
+            dispatchRef.current({
+              type: 'PLAY_SPY',
+              cardId: active.card.id,
+              target: dropTarget.oppId,
+            });
+          }
+        }
+        return;
+      }
+      if (p && ev.pointerId === p.pointerId) {
+        stopPointerDrag();
+      }
+    };
+
+    const onPointerCancel = (ev: PointerEvent) => {
+      const active = dragStateRef.current;
+      const p = dragPendingRef.current;
+      if ((active && ev.pointerId === active.pointerId) || (p && ev.pointerId === p.pointerId)) {
+        if (active) suppressClickUntilRef.current = Date.now() + 200;
+        stopPointerDrag();
+      }
+    };
+
+    const onWindowBlur = () => {
+      stopPointerDrag();
+    };
+
+    dragCleanupRef.current = cleanup;
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerCancel);
+    window.addEventListener('blur', onWindowBlur);
+  }
+
+  function handleTableZoneClick() {
+    if (!canPlayHandCard || selectedHandCardId === null) return;
+    dispatch({ type: 'LAY_DOWN', cardId: selectedHandCardId });
+  }
 
   function toggleDiscardCard(cardId: string) {
     if (!isDiscarding || discardSubmitting) return;
@@ -493,6 +750,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
   }
 
   function handleHandCardClick(card: Card) {
+    if (Date.now() < suppressClickUntilRef.current) return;
     if (!isMyTurn) return;
 
     if (view.phase === 'draw') {
@@ -518,30 +776,42 @@ export const GameScreen: React.FC<GameScreenProps> = ({
     }
 
     if (card.kind === 'number' || card.kind === 'universal') {
-      if (mode.kind === 'confirmLayDown' && mode.cardId === card.id) {
-        dispatch({ type: 'LAY_DOWN', cardId: card.id });
+      sound.playClick();
+      if (mode.kind === 'selectedCard' && mode.cardId === card.id) {
+        setMode({ kind: 'none' });
       } else {
-        sound.playClick();
-        setMode({ kind: 'confirmLayDown', cardId: card.id });
+        setMode({ kind: 'selectedCard', cardId: card.id });
       }
       return;
     }
 
     if (card.kind === 'rotation') {
       sound.playClick();
-      setMode({ kind: 'confirmRotation', cardId: card.id });
+      if (mode.kind === 'confirmRotation' && mode.cardId === card.id) {
+        setMode({ kind: 'none' });
+      } else {
+        setMode({ kind: 'confirmRotation', cardId: card.id });
+      }
       return;
     }
 
     if (card.kind === 'steal') {
       sound.playClick();
-      setMode({ kind: 'targetSteal', cardId: card.id });
+      if (mode.kind === 'targetSteal' && mode.cardId === card.id) {
+        setMode({ kind: 'none' });
+      } else {
+        setMode({ kind: 'targetSteal', cardId: card.id });
+      }
       return;
     }
 
     if (card.kind === 'spy') {
       sound.playClick();
-      setMode({ kind: 'targetSpy', cardId: card.id });
+      if (mode.kind === 'targetSpy' && mode.cardId === card.id) {
+        setMode({ kind: 'none' });
+      } else {
+        setMode({ kind: 'targetSpy', cardId: card.id });
+      }
     }
   }
 
@@ -601,8 +871,6 @@ export const GameScreen: React.FC<GameScreenProps> = ({
     () => getCraftableItems(myHand, view.config.maxUniversalsPerCombo, view.availableItems),
     [myHand, view.config.maxUniversalsPerCombo, view.availableItems],
   );
-  const canCraftNow =
-    isMyTurn && view.phase === 'main' && !view.turnState.crafted && craftableItems.size > 0;
 
   const canSneakPeek =
     isMyTurn &&
@@ -640,13 +908,12 @@ export const GameScreen: React.FC<GameScreenProps> = ({
     ? multiplayer.lobby.readyClientIds.includes(multiplayer.clientId)
     : false;
 
-  const colorHint = useMemo(
-    () => Array.from(craftableItems).map((item) => ITEM_NAME[item]),
-    [craftableItems],
-  );
-
   function handleWindowBlindClick() {
     sound.unlock();
+    if (mode.kind === 'confirmRotation') {
+      dispatch({ type: 'PLAY_ROTATION', cardId: mode.cardId });
+      return;
+    }
     if (blindPeek?.phase === 'open') {
       closeBlind(blindPeek.card);
       return;
@@ -678,17 +945,14 @@ export const GameScreen: React.FC<GameScreenProps> = ({
       dispatch({ type: 'CRAFT', cardIds: mode.selectedIds, item: type });
       return;
     }
-    sound.playClick();
-    const isCompactLandscape =
-      typeof window !== 'undefined' &&
-      window.matchMedia('(max-height: 550px) and (orientation: landscape)').matches;
-    if (!canCraftTurn || isCompactLandscape) {
-      setInspectedItem(type);
+    if (canCraftTurn && craftableItems.has(type)) {
+      sound.playClick();
+      const autoIds = findDefaultCraftIds(myHand, type, view.config.maxUniversalsPerCombo);
+      setMode({ kind: 'craft', selectedIds: autoIds });
       return;
     }
-    if (mode.kind !== 'craft') {
-      setMode({ kind: 'craft', selectedIds: [] });
-    }
+    sound.playClick();
+    setInspectedItem(type);
   }
 
   const turnBadgeText =
@@ -795,11 +1059,21 @@ export const GameScreen: React.FC<GameScreenProps> = ({
             view.current === opp.id &&
             opp.alive &&
             (view.phase === 'draw' || view.phase === 'main' || view.phase === 'discard');
+          const dragTargetKind =
+            dragState?.card.kind === 'steal'
+              ? 'targetSteal'
+              : dragState?.card.kind === 'spy'
+                ? 'targetSpy'
+                : null;
+          const activeTargetMode = dragTargetKind ?? (isSelectingTarget ? mode.kind : null);
           const validTarget =
-            isSelectingTarget &&
+            activeTargetMode !== null &&
             opp.alive &&
-            (mode.kind !== 'targetSteal' || opp.handCount > 0) &&
-            (mode.kind !== 'targetAxeBarricade' || opp.items.some((i) => i.type === 'barricade'));
+            (activeTargetMode !== 'targetSteal' || opp.handCount > 0) &&
+            (activeTargetMode !== 'targetAxeBarricade' ||
+              opp.items.some((i) => i.type === 'barricade'));
+          const isDropHover =
+            dragState?.hoverTarget?.kind === 'opponent' && dragState.hoverTarget.oppId === opp.id;
           const peeked = view.activity.sneakPeekers.includes(opp.id);
           const usedKey = view.activity.keyUsers.includes(opp.id);
           const spied = view.knowledge.spied[opp.id];
@@ -807,10 +1081,13 @@ export const GameScreen: React.FC<GameScreenProps> = ({
           return (
             <div
               key={opp.id}
+              ref={(el) => {
+                opponentRefs.current[opp.id] = el;
+              }}
               className={`opponent-card comic-box ${isActive ? 'opp-active' : ''} ${
                 !opp.alive ? 'opp-dead' : ''
-              } ${validTarget ? 'opp-targetable' : ''}`}
-              onClick={() => validTarget && handleOpponentClick(opp)}
+              } ${validTarget ? 'opp-targetable' : ''} ${isDropHover ? 'opp-drop-hover' : ''}`}
+              onClick={() => validTarget && !dragState && handleOpponentClick(opp)}
             >
               <div className="opp-head">
                 <PortraitIcon id={opp.portrait} alive={opp.alive} size={32} />
@@ -874,9 +1151,9 @@ export const GameScreen: React.FC<GameScreenProps> = ({
 
               {validTarget && (
                 <div className="target-cta">
-                  {mode.kind === 'targetBoot'
+                  {(dragState?.card.kind === 'steal' ? 'targetSteal' : dragState?.card.kind === 'spy' ? 'targetSpy' : mode.kind) === 'targetBoot'
                     ? 'VYKOPNÚŤ VON'
-                    : mode.kind === 'targetSteal'
+                    : (dragState?.card.kind === 'steal' ? 'targetSteal' : dragState?.card.kind === 'spy' ? 'targetSpy' : mode.kind) === 'targetSteal'
                       ? 'UKRADNÚŤ KARTU'
                       : mode.kind === 'targetAxeBarricade'
                         ? '🪓 ROZBIŤ BARIKÁDU'
@@ -904,8 +1181,8 @@ export const GameScreen: React.FC<GameScreenProps> = ({
               onClick={() => dispatch({ type: 'DRAW_DECK' })}
               title={
                 isDrawing
-                  ? 'Zariskuj a potiahni 1 kartu naslepo z ťahacieho balíčka'
-                  : 'Ťahací balíček (pri 0 nastane na konci ťahu Peek)'
+                  ? 'Potiahnuť 1 kartu z balíčka'
+                  : 'Ťahací balíček'
               }
             >
               <div className="deck-stack">
@@ -914,33 +1191,21 @@ export const GameScreen: React.FC<GameScreenProps> = ({
               </div>
               <div className="deck-label">
                 <strong>Balíček</strong>
-                <span className={isDrawing && view.deckCount > 0 ? 'deck-cta-text' : 'muted'}>
-                  {isDrawing && view.deckCount > 0
-                    ? 'Potiahnuť naslepo'
-                    : view.deckCount === 0
-                      ? 'Posledný ťah!'
-                      : 'Pri 0 = Peek'}
-                </span>
+                {isDrawing && view.deckCount > 0 ? (
+                  <span className="deck-cta-text">Potiahnuť</span>
+                ) : view.deckCount === 0 ? (
+                  <span className="muted">Posledný ťah!</span>
+                ) : null}
               </div>
             </button>
 
-            <div className="discard-box">
+            <div className="discard-box" title="Odhadzovací balíček" aria-label="Odhadzovací balíček">
               <div className="discard-preview">
                 {view.discardTop ? (
                   <CardView card={view.discardTop} compact disabled />
                 ) : (
-                  <div className="discard-empty">Prázdne</div>
+                  <div className="discard-empty" />
                 )}
-              </div>
-              <div className="deck-label">
-                <strong>Odhadz.</strong>
-                <span className="muted">
-                  {view.discardCount === 1
-                    ? '1 karta'
-                    : view.discardCount >= 2 && view.discardCount <= 4
-                      ? `${view.discardCount} karty`
-                      : `${view.discardCount} kariet`}
-                </span>
               </div>
             </div>
           </div>
@@ -948,9 +1213,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
           <div className={`market-section ${isDrawing ? 'market-ready' : ''}`}>
             <div className="market-head">
               <span className="market-title">OTVORENÁ PONUKA ({view.market.length})</span>
-              <span className={isDrawing ? 'market-cta' : 'muted'}>
-                {isDrawing ? 'Vyber 1 kartu' : 'Hneď sa doplní'}
-              </span>
+              {isDrawing && <span className="market-cta">Vyber 1</span>}
             </div>
             <div className="market-cards">
               {view.market.length === 0 ? (
@@ -972,7 +1235,14 @@ export const GameScreen: React.FC<GameScreenProps> = ({
         </div>
 
         {/* Stred: ČISTÉ OKNO S INTERAKTÍVNOU ROLETOU */}
-        <div className="window-stage comic-box">
+        <div
+          ref={windowStageRef}
+          className={`window-stage comic-box ${
+            mode.kind === 'confirmRotation' || dragState?.card.kind === 'rotation'
+              ? 'window-rotation-ready'
+              : ''
+          } ${dragState?.hoverTarget?.kind === 'window' ? 'window-drop-hover' : ''}`}
+        >
           <div className="center-mobile-hud">
             <span className="night-pill">NOC {view.round}</span>
             <span
@@ -989,22 +1259,23 @@ export const GameScreen: React.FC<GameScreenProps> = ({
               </span>
             )}
           </div>
-          {isDrawing && (
-            <div className="mobile-draw-pill" role="status">
-              🃏 DOBRANIE: Vyber kartu z ponuky vľavo alebo z balíčka
-            </div>
-          )}
           <div
             role="button"
-            tabIndex={canSneakPeek || blindPeek?.phase === 'open' ? 0 : -1}
+            tabIndex={canSneakPeek || blindPeek?.phase === 'open' || mode.kind === 'confirmRotation' ? 0 : -1}
             aria-label={
-              blindPeek?.phase === 'open'
-                ? 'Zatiahnuť roletu späť nadol'
-                : canSneakPeek
-                  ? 'Potiahnuť roletu – Sneak Peek (−1 Sanity)'
-                  : 'Okno s roletou'
+              mode.kind === 'confirmRotation'
+                ? 'Zahrať Rotation – zamiešať balíček Okna'
+                : blindPeek?.phase === 'open'
+                  ? 'Zatiahnuť roletu späť nadol'
+                  : canSneakPeek
+                    ? 'Sneak Peek (−1 Sanity)'
+                    : 'Okno s roletou'
             }
-            className={`window-frame ${canSneakPeek && !blindPeek ? 'window-frame-interactive' : ''} ${
+            className={`window-frame ${
+              (canSneakPeek && !blindPeek) || mode.kind === 'confirmRotation'
+                ? 'window-frame-interactive'
+                : ''
+            } ${
               blindPeek?.phase === 'open' && blindPeek.card === 'monster' && !settings.disableJumpscare
                 ? 'window-frame-shake'
                 : ''
@@ -1036,7 +1307,6 @@ export const GameScreen: React.FC<GameScreenProps> = ({
                     }`}
                   >
                     <span>{blindPeek.card === 'monster' ? 'PRÍŠERA!' : 'PRÁZDNA ULICA'}</span>
-                    <small>klikni pre zatiahnutie rolety</small>
                   </div>
                 )}
               </div>
@@ -1057,7 +1327,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
                 <div className="blind-cord-line" />
                 <div className="blind-cord-ring" />
                 {canSneakPeek && !blindPeek && (
-                  <span className="blind-pull-hint">Potiahni roletu (−1)</span>
+                  <span className="blind-pull-hint">👁 −1</span>
                 )}
               </div>
             </div>
@@ -1070,20 +1340,12 @@ export const GameScreen: React.FC<GameScreenProps> = ({
           {/* Úzky drevený parapet pod oknom – nezakrýva grafiku okna */}
           <div className="window-sill">
             <span className="sill-info">
-              {blindPeek ? (
-                'Pozeráš sa spoza rolety von...'
-              ) : isDrawing ? (
-                '🃏 Vyber 1 kartu z ponuky alebo balíčka'
-              ) : canSneakPeek ? (
-                '👁 Klikni na roletu pre Sneak Peek (−1 Sanity)'
-              ) : (
-                <span className="sill-deck-hint">
-                  <MonsterThumb size={16} />
-                  <span>
-                    Okno: {view.windowMonsters} Príšery / {view.windowEmpty} Prázdno
-                  </span>
+              <span className="sill-deck-hint">
+                <MonsterThumb size={16} />
+                <span>
+                  Okno: {view.windowMonsters} Príšery / {view.windowEmpty} Prázdno
                 </span>
-              )}
+              </span>
             </span>
             {view.knowledge.window && (
               <span
@@ -1110,10 +1372,10 @@ export const GameScreen: React.FC<GameScreenProps> = ({
               <div className="door-title">DVERE DO ULICE</div>
               <div className="door-status">
                 {view.knowledge.door === 'unlocked'
-                  ? 'Odomknuté (Topánka funguje)'
+                  ? 'Odomknuté'
                   : view.knowledge.door === 'locked'
-                    ? 'Zamknuté (Topánka zlyhá)'
-                    : 'Neznámy stav (?)'}
+                    ? 'Zamknuté'
+                    : 'Neznáme (?)'}
               </div>
             </div>
           </div>
@@ -1136,19 +1398,12 @@ export const GameScreen: React.FC<GameScreenProps> = ({
       <section className="table-items-shelf comic-box">
         <div className="shelf-head">
           <span className="shelf-title">
-            VOĽNÉ PREDMETY NA PLOCHE ({view.availableItems.length}/5)
-          </span>
-          <span className="muted">
-            {mode.kind === 'craft'
-              ? 'Vyber 4 karty z ruky a klikni na vysvietený predmet pre zloženie'
-              : 'Keď si niekto predmet zloží (len z ruky), z plochy zmizne až do ďalšej noci'}
+            VOĽNÉ PREDMETY ({view.availableItems.length}/5)
           </span>
         </div>
 
         {view.availableItems.length === 0 ? (
-          <div className="shelf-empty">
-            Všetky predmety už túto noc zmizli z plochy. Objavia sa znova na ďalšej noci.
-          </div>
+          <div className="shelf-empty">Žiadne voľné predmety</div>
         ) : (
           <div className="shelf-cards">
             {view.availableItems.map((itemType) => {
@@ -1205,7 +1460,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
         (multiplayer?.role === 'host' && activePlayerOffline) ||
         errorToast ||
         isDrawing ||
-        mode.kind !== 'none' ||
+        (mode.kind !== 'none' && mode.kind !== 'selectedCard') ||
         isDiscarding ||
         !me.alive) && (
         <div
@@ -1214,7 +1469,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
             !errorToast &&
             !multiplayer?.hostDisconnected &&
             !(multiplayer?.role === 'host' && activePlayerOffline) &&
-            mode.kind === 'none' &&
+            (mode.kind === 'none' || mode.kind === 'selectedCard') &&
             !isDiscarding &&
             me.alive
               ? 'context-banner-draw-only'
@@ -1255,9 +1510,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
 
           {!errorToast && isDrawing && (
             <span>
-              <strong>Fáza dobratia:</strong> vyber si <strong>1 z 3 viditeľných kariet</strong> v
-              otvorenej ponuke vľavo, alebo zariskuj a potiahni <strong>1 kartu naslepo</strong> z
-              ťahacieho balíčka.
+              <strong>Dobratie:</strong> vyber 1 kartu z ponuky alebo balíčka
             </span>
           )}
 
@@ -1315,43 +1568,10 @@ export const GameScreen: React.FC<GameScreenProps> = ({
             </div>
           )}
 
-          {mode.kind === 'confirmLayDown' && (() => {
-            const targetCard = myHand.find((c) => c.id === mode.cardId);
-            if (!targetCard) return null;
-            const pts = cardPoints(targetCard);
-            return (
-              <div className="context-row">
-                <span>
-                  <strong>{cardLabel(targetCard)} (+{pts} b.):</strong> ťukni na kartu znova alebo potvrď vyloženie na stôl.
-                </span>
-                <div className="btn-group">
-                  <button
-                    type="button"
-                    className="btn btn-safe btn-sm"
-                    onClick={() => dispatch({ type: 'LAY_DOWN', cardId: mode.cardId })}
-                  >
-                    ✓ Vyložiť (+{pts} b.)
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-sm"
-                    onClick={() => {
-                      sound.playClick();
-                      setMode({ kind: 'none' });
-                    }}
-                  >
-                    Zrušiť
-                  </button>
-                </div>
-              </div>
-            );
-          })()}
-
           {mode.kind === 'confirmRotation' && (
             <div className="context-row">
               <span>
-                <strong>Rotation ({SPECIAL_POINTS.rotation} b.):</strong> zahraj efekt (odhodí sa a
-                zamieša kartu za oknom) alebo vylož na stôl pre isté {SPECIAL_POINTS.rotation} body.
+                <strong>Rotation:</strong> klikni na okno (zamiešať) alebo na Stôl (+{SPECIAL_POINTS.rotation} b.)
               </span>
               <div className="btn-group">
                 <button
@@ -1359,14 +1579,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
                   className="btn btn-primary btn-sm"
                   onClick={() => dispatch({ type: 'PLAY_ROTATION', cardId: mode.cardId })}
                 >
-                  Zahrať efekt (odhodí sa)
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-safe btn-sm"
-                  onClick={() => dispatch({ type: 'LAY_DOWN', cardId: mode.cardId })}
-                >
-                  Vyložiť na stôl (+{SPECIAL_POINTS.rotation} b.)
+                  Zahrať efekt
                 </button>
                 <button
                   type="button"
@@ -1396,9 +1609,9 @@ export const GameScreen: React.FC<GameScreenProps> = ({
                     ? '🪓 Sekera – Rozbiť Barikádu: klikni na súpera hore s Barikádou a znič ju do konca noci!'
                     : mode.kind === 'targetSteal'
                       ? opponents.some((o) => o.alive && o.handCount > 0)
-                        ? `Steal Blind (${SPECIAL_POINTS.steal} b.): vyber súpera hore pre krádež (karta sa odhodí) alebo vylož na stôl pre +${SPECIAL_POINTS.steal} b.`
-                        : `Žiadny súper nemá karty v ruke – môžeš Steal Blind vyložiť na stôl pre +${SPECIAL_POINTS.steal} b.`
-                      : `Spy (${SPECIAL_POINTS.spy} b.): vyber súpera hore pre prezretie ruky (karta sa odhodí) alebo vylož na stôl pre +${SPECIAL_POINTS.spy} b.`}
+                        ? `Steal Blind: vyber súpera alebo klikni na Stôl (+${SPECIAL_POINTS.steal} b.)`
+                        : `Žiadny súper nemá karty – klikni na Stôl (+${SPECIAL_POINTS.steal} b.)`
+                      : `Spy: vyber súpera alebo klikni na Stôl (+${SPECIAL_POINTS.spy} b.)`}
               </span>
               <div className="btn-group">
                 {mode.kind === 'targetAxeBarricade' && (
@@ -1411,24 +1624,6 @@ export const GameScreen: React.FC<GameScreenProps> = ({
                     }}
                   >
                     ← Späť na výber
-                  </button>
-                )}
-                {mode.kind === 'targetSteal' && (
-                  <button
-                    type="button"
-                    className="btn btn-safe btn-sm"
-                    onClick={() => dispatch({ type: 'LAY_DOWN', cardId: mode.cardId })}
-                  >
-                    Vyložiť na stôl (+{SPECIAL_POINTS.steal} b.)
-                  </button>
-                )}
-                {mode.kind === 'targetSpy' && (
-                  <button
-                    type="button"
-                    className="btn btn-safe btn-sm"
-                    onClick={() => dispatch({ type: 'LAY_DOWN', cardId: mode.cardId })}
-                  >
-                    Vyložiť na stôl (+{SPECIAL_POINTS.spy} b.)
                   </button>
                 )}
                 <button
@@ -1448,9 +1643,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
           {mode.kind === 'craft' && (
             <div className="context-row craft-bar">
               <div>
-                <strong>Výroba predmetu ({mode.selectedIds.length}/4):</strong> klikni na 4 karty{' '}
-                <strong>výhradne z tvojej tajnej ruky</strong> (4 rovnaké farby alebo 4 rovnaké čísla
-                1–4; max 2 Universal – bez kariet na stole a bez špeciálnych kariet).
+                <strong>Výroba ({mode.selectedIds.length}/4):</strong>
               </div>
               <div className="btn-group">
                 {craftRecipes.map((rec) => (
@@ -1566,114 +1759,93 @@ export const GameScreen: React.FC<GameScreenProps> = ({
                 </button>
               </>
             ) : (
-              <>
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  disabled={!canSneakPeek || blindPeek !== null}
-                  title={
-                    me.sanity < view.config.sneakPeekMinSanity
-                      ? 'Zakázané pri Sanity 1'
-                      : 'Potiahni roletu v strede stola a tajne nakukni za okno (−1 Sanity)'
-                  }
-                  onClick={handleWindowBlindClick}
-                >
-                  👁 <span className="btn-peek-text">Sneak </span>Peek (−1)
-                </button>
-
-                <button
-                  type="button"
-                  className={`btn ${mode.kind === 'craft' ? 'btn-primary' : canCraftNow ? 'btn-safe' : 'btn-secondary'}`}
-                  disabled={!isMyTurn || view.phase !== 'main' || view.turnState.crafted || view.availableItems.length === 0}
-                  title={
-                    colorHint.length > 0
-                      ? `Máš karty v ruke na: ${colorHint.join(', ')}`
-                      : 'Vyrob voľný predmet z plochy zo 4 kariet v tajnej ruke (max 1× za ťah, mimo limitu 2 kariet)'
-                  }
-                  onClick={() => {
-                    sound.playClick();
-                    setMode(mode.kind === 'craft' ? { kind: 'none' } : { kind: 'craft', selectedIds: [] });
-                  }}
-                >
-                  🛠 <span className="btn-craft-text">Vyrobiť</span>
-                  <span className="btn-craft-extra"> predmet</span>
-                  {canCraftNow && mode.kind !== 'craft' ? ` (${colorHint.length})` : ''}
-                </button>
-
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  disabled={!isMyTurn || view.phase !== 'main'}
-                  title={
-                    excessHandCount > 0
-                      ? `Ukončí ťah a otvorí výber ${excessHandCount} kariet na odhodenie do limitu ${view.config.handLimit}`
-                      : 'Ukončí tvoj ťah a posunie hru ďalšiemu hráčovi'
-                  }
-                  onClick={() => dispatch({ type: 'END_TURN' })}
-                >
-                  {excessHandCount > 0
-                    ? `Ukončiť (−${excessHandCount})`
-                    : 'Ukončiť ťah →'}
-                </button>
-              </>
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={!isMyTurn || view.phase !== 'main'}
+                title={
+                  excessHandCount > 0
+                    ? `Ukončí ťah a otvorí výber ${excessHandCount} kariet na odhodenie do limitu ${view.config.handLimit}`
+                    : 'Ukončí tvoj ťah a posunie hru ďalšiemu hráčovi'
+                }
+                onClick={() => dispatch({ type: 'END_TURN' })}
+              >
+                {excessHandCount > 0
+                  ? `Ukončiť (−${excessHandCount})`
+                  : 'Ukončiť ťah →'}
+              </button>
             )}
           </div>
         </div>
 
         <div className="hud-zones">
           {/* Tvoj stôl */}
-          <div className="zone-table">
-            <div className="mobile-me-stats">
-              <span className="me-stat-pill" title={`Tvoja Sanity: ${me.sanity}/7`}>
-                🕯 <strong>{me.sanity}</strong>
-              </span>
-              <span className="me-stat-pill" title="Body na stole">
-                <strong>{myScore}</strong>b
-              </span>
-              <span className="me-stat-pill" title="Kartové akcie">
-                ⚡<strong>{view.turnState.cardActions}/{view.config.cardActionsPerTurn}</strong>
-              </span>
-              <span
-                className={`me-stat-pill ${myHand.length > view.config.handLimit ? 'me-stat-warn' : ''}`}
-                title="Karty v ruke / limit"
+          {(() => {
+            const tableDropReady =
+              canPlayHandCard && (selectedHandCardId !== null || dragState !== null);
+            const tableDropHover = dragState?.hoverTarget?.kind === 'table';
+            const tableClickable = canPlayHandCard && selectedHandCardId !== null;
+            return (
+              <div
+                ref={zoneTableRef}
+                role={tableClickable ? 'button' : undefined}
+                tabIndex={tableClickable ? 0 : undefined}
+                aria-label={tableClickable ? 'Vyložiť vybranú kartu na stôl' : undefined}
+                className={`zone-table ${tableDropReady ? 'zone-table-drop-ready' : ''} ${
+                  tableDropHover ? 'zone-table-drop-hover' : ''
+                }`}
+                onClick={tableClickable ? handleTableZoneClick : undefined}
+                onKeyDown={
+                  tableClickable
+                    ? (e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          handleTableZoneClick();
+                        }
+                      }
+                    : undefined
+                }
               >
-                🃏<strong>{myHand.length}/{view.config.handLimit}</strong>
-              </span>
-            </div>
-            <div className="zone-label">
-              TVOJ STÔL ({me.table.length}){' '}
-              <span className="muted">
-                {mode.kind === 'craft'
-                  ? '• karty na stole sa na výrobu nepočítajú'
-                  : '• chránené pred krádežou'}
-              </span>
-            </div>
-            <div className="cards-strip">
-              {me.table.length === 0 ? (
-                <div className="zone-empty">Zatiaľ bez vyložených kariet</div>
-              ) : (
-                me.table.map((c) => <CardView key={c.id} card={c} compact disabled />)
-              )}
-            </div>
-          </div>
+                <div className="mobile-me-stats">
+                  <span className="me-stat-pill" title={`Tvoja Sanity: ${me.sanity}/7`}>
+                    🕯 <strong>{me.sanity}</strong>
+                  </span>
+                  <span className="me-stat-pill" title="Body na stole">
+                    <strong>{myScore}</strong>b
+                  </span>
+                  <span className="me-stat-pill" title="Kartové akcie">
+                    ⚡<strong>{view.turnState.cardActions}/{view.config.cardActionsPerTurn}</strong>
+                  </span>
+                  <span
+                    className={`me-stat-pill ${myHand.length > view.config.handLimit ? 'me-stat-warn' : ''}`}
+                    title="Karty v ruke / limit"
+                  >
+                    🃏<strong>{myHand.length}/{view.config.handLimit}</strong>
+                  </span>
+                </div>
+                <div className="zone-label zone-table-label">
+                  <span className="mobile-me-role" title={`Tvoja rola: ${me.name}`}>
+                    <PortraitIcon id={me.portrait} alive={me.alive} size={15} />
+                    <span className="mobile-me-role-name">{me.name}</span>
+                  </span>
+                  <span>STÔL ({me.table.length})</span>
+                </div>
+                <div className="cards-strip">
+                  {me.table.length === 0 ? (
+                    <div className="zone-empty">{tableDropReady ? 'Vyložiť sem' : '—'}</div>
+                  ) : (
+                    me.table.map((c) => <CardView key={c.id} card={c} compact disabled />)
+                  )}
+                </div>
+              </div>
+            );
+          })()}
 
           {/* Tvoja ruka */}
           <div className="zone-hand">
-            <div className="zone-label">
-              TVOJA TAJNÁ RUKA ({myHand.length}){' '}
-              <span className="muted">
-                {isDrawing
-                  ? '• najprv si dober 1 kartu z ponuky alebo balíčka'
-                  : mode.kind === 'craft'
-                    ? '• vyber 4 farebné karty / Universal do štvorice'
-                    : isDiscarding
-                      ? `• vyber ${excessHandCount} na odhodenie (${discardSelectedIds.length}/${excessHandCount})`
-                      : isMyTurn
-                        ? '• klikni pre vyloženie alebo zahranie'
-                        : ''}
-              </span>
-            </div>
+            <div className="zone-label">RUKA ({myHand.length})</div>
             <div
+              ref={handStripRef}
               className="cards-strip hand-strip"
               data-hand-bucket={
                 myHand.length >= 9
@@ -1694,7 +1866,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
                   const selected =
                     (isDiscarding && discardSelectedIds.includes(c.id)) ||
                     (mode.kind === 'craft' && mode.selectedIds.includes(c.id)) ||
-                    (mode.kind === 'confirmLayDown' && mode.cardId === c.id) ||
+                    (mode.kind === 'selectedCard' && mode.cardId === c.id) ||
                     (mode.kind === 'confirmRotation' && mode.cardId === c.id) ||
                     (mode.kind === 'targetSteal' && mode.cardId === c.id) ||
                     (mode.kind === 'targetSpy' && mode.cardId === c.id);
@@ -1709,6 +1881,14 @@ export const GameScreen: React.FC<GameScreenProps> = ({
                           !discardSelectedIds.includes(c.id) &&
                           discardSelectedIds.length >= excessHandCount)));
 
+                  const extraClasses = [
+                    canPlayHandCard ? 'card-draggable' : '',
+                    canPlayHandCard && myHand.length <= 6 ? 'card-touch-lock' : '',
+                    dragState?.card.id === c.id ? 'card-dragging-source' : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' ');
+
                   return (
                     <CardView
                       key={c.id}
@@ -1719,18 +1899,18 @@ export const GameScreen: React.FC<GameScreenProps> = ({
                         (mode.kind === 'craft' && isCraftableCard(c))
                       }
                       disabled={disabled}
+                      extraClassName={extraClasses}
                       badge={
                         isDiscarding && discardSelectedIds.includes(c.id)
                           ? 'ODHODIŤ'
-                          : mode.kind === 'confirmLayDown' && mode.cardId === c.id
-                            ? 'VYLOŽIŤ?'
-                            : isMyTurn && view.phase === 'main' && mode.kind === 'none' && !isNumber(c) && c.kind !== 'universal'
-                              ? SPECIAL_NAME[c.kind] === 'Rotation'
-                                ? 'AKCIA'
-                                : 'CIEĽ'
-                              : undefined
+                          : isMyTurn && view.phase === 'main' && mode.kind === 'none' && !isNumber(c) && c.kind !== 'universal'
+                            ? SPECIAL_NAME[c.kind] === 'Rotation'
+                              ? 'AKCIA'
+                              : 'CIEĽ'
+                            : undefined
                       }
                       onClick={() => handleHandCardClick(c)}
+                      onPointerDown={(e) => handleHandCardPointerDown(e, c)}
                     />
                   );
                 })
@@ -1740,12 +1920,10 @@ export const GameScreen: React.FC<GameScreenProps> = ({
 
           {/* Tvoje predmety */}
           <div className="zone-items">
-            <div className="zone-label">TVOJE PREDMETY ({me.items.length})</div>
+            <div className="zone-label">PREDMETY ({me.items.length})</div>
             <div className="items-strip">
               {me.items.length === 0 ? (
-                <div className="zone-empty">
-                  Poskladaj 4 karty z ruky pre Baterku, Kľúč, Topánku, Sekeru či Barikádu
-                </div>
+                <div className="zone-empty">—</div>
               ) : (
                 me.items.map((it) => (
                   <ItemBadge
@@ -1958,11 +2136,21 @@ export const GameScreen: React.FC<GameScreenProps> = ({
       {inspectedItem && (
         <ItemDetailModal
           item={inspectedItem}
-          canStartCraft={isMyTurn && view.phase === 'main' && !view.turnState.crafted}
+          canStartCraft={
+            isMyTurn &&
+            view.phase === 'main' &&
+            !view.turnState.crafted &&
+            craftableItems.has(inspectedItem)
+          }
           onStartCraft={() => {
             sound.playClick();
+            const autoIds = findDefaultCraftIds(
+              myHand,
+              inspectedItem,
+              view.config.maxUniversalsPerCombo,
+            );
             setInspectedItem(null);
-            setMode({ kind: 'craft', selectedIds: [] });
+            setMode({ kind: 'craft', selectedIds: autoIds });
           }}
           onClose={() => setInspectedItem(null)}
         />
@@ -2074,6 +2262,21 @@ export const GameScreen: React.FC<GameScreenProps> = ({
           }
           onMenu={onMenu}
         />
+      )}
+
+      {dragState && (
+        <div
+          className="drag-card-ghost"
+          aria-hidden="true"
+          style={{
+            left: dragState.x - dragState.offsetX,
+            top: dragState.y - dragState.offsetY,
+            width: dragState.width,
+            height: dragState.height,
+          }}
+        >
+          <CardView card={dragState.card} />
+        </div>
       )}
     </div>
   );

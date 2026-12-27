@@ -16,6 +16,13 @@ export const SPECIAL_NAME: Record<SpecialKind, string> = {
   universal: 'Universal',
 };
 
+export const SPECIAL_COUNTS: Record<SpecialKind, number> = {
+  rotation: 4,
+  steal: 4,
+  spy: 2,
+  universal: 4,
+};
+
 export const SPECIAL_POINTS: Record<SpecialKind, number> = {
   rotation: 4,
   steal: 4,
@@ -46,7 +53,7 @@ export const ITEM_NAME: Record<ItemType, string> = {
 
 export const ITEM_RECIPE: Record<ItemType, string> = {
   flashlight: '4 modré',
-  key: '4 rovnaké čísla (1–4)',
+  key: '4 rovnaké čísla',
   boot: '4 červené',
   axe: '4 zelené',
   barricade: '4 žlté',
@@ -93,7 +100,8 @@ export function createDeck(): Card[] {
   }
   const specials: SpecialKind[] = ['rotation', 'steal', 'spy', 'universal'];
   for (const kind of specials) {
-    for (let copy = 0; copy < 4; copy++) {
+    const count = SPECIAL_COUNTS[kind];
+    for (let copy = 0; copy < count; copy++) {
       cards.push({ id: `c${n++}`, kind });
     }
   }
@@ -169,4 +177,44 @@ export function getCraftableItems(
     }
   }
   return ready;
+}
+
+/**
+ * Predvyberie predvolenú štvoricu kariet z ruky pre výrobu daného predmetu.
+ * Uprednostňuje najnižšie číselné karty a chýbajúce dopĺňa žolíkmi Universal (max `maxUniversals`).
+ */
+export function findDefaultCraftIds(
+  hand: Card[],
+  item: ItemType,
+  maxUniversals: number,
+): string[] {
+  const universals = hand.filter((c) => c.kind === 'universal');
+  const maxU = Math.min(universals.length, maxUniversals);
+  const nums = hand.filter(isNumber);
+
+  if (item === 'key') {
+    let bestValue: number | null = null;
+    let bestMatches: NumberCard[] = [];
+    for (let value = 1; value <= 4; value++) {
+      const matches = nums.filter((n) => n.value === value);
+      if (matches.length > 0 && matches.length + maxU >= 4) {
+        if (matches.length > bestMatches.length) {
+          bestValue = value;
+          bestMatches = matches;
+        }
+      }
+    }
+    if (bestValue === null) return [];
+    const chosenNums = bestMatches.slice(0, 4);
+    const neededU = Math.max(0, 4 - chosenNums.length);
+    return [...chosenNums.map((c) => c.id), ...universals.slice(0, neededU).map((c) => c.id)];
+  }
+
+  const color = COLORS.find((c) => COLOR_ITEM[c] === item);
+  if (!color) return [];
+  const matches = nums.filter((n) => n.color === color).sort((a, b) => a.value - b.value);
+  if (matches.length === 0 || matches.length + maxU < 4) return [];
+  const chosenNums = matches.slice(0, 4);
+  const neededU = Math.max(0, 4 - chosenNums.length);
+  return [...chosenNums.map((c) => c.id), ...universals.slice(0, neededU).map((c) => c.id)];
 }

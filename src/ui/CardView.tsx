@@ -10,7 +10,9 @@ interface CardViewProps {
   disabled?: boolean;
   highlight?: boolean;
   badge?: string;
+  extraClassName?: string;
   onClick?: () => void;
+  onPointerDown?: (e: React.PointerEvent<HTMLButtonElement>) => void;
 }
 
 export const CardView: React.FC<CardViewProps> = ({
@@ -20,16 +22,19 @@ export const CardView: React.FC<CardViewProps> = ({
   disabled = false,
   highlight = false,
   badge,
+  extraClassName,
   onClick,
+  onPointerDown,
 }) => {
   if (isNumber(card)) {
     const pal = COLOR_PALETTE[card.color];
     return (
       <button
         type="button"
+        draggable={false}
         className={`card-tile ${compact ? 'card-compact' : ''} ${selected ? 'card-selected' : ''} ${
           highlight ? 'card-highlight' : ''
-        }`}
+        } ${extraClassName ?? ''}`}
         style={
           {
             '--card-bg': pal.bg,
@@ -40,6 +45,7 @@ export const CardView: React.FC<CardViewProps> = ({
         }
         disabled={disabled}
         onClick={onClick}
+        onPointerDown={disabled ? undefined : onPointerDown}
         title={`${COLOR_NAME[card.color]} ${card.value} (${card.value} b.)`}
       >
         <div className="card-corner card-corner-tl">
@@ -62,11 +68,13 @@ export const CardView: React.FC<CardViewProps> = ({
   return (
     <button
       type="button"
+      draggable={false}
       className={`card-tile card-special card-special-${card.kind} ${compact ? 'card-compact' : ''} ${
         selected ? 'card-selected' : ''
-      } ${highlight ? 'card-highlight' : ''}`}
+      } ${highlight ? 'card-highlight' : ''} ${extraClassName ?? ''}`}
       disabled={disabled}
       onClick={onClick}
+      onPointerDown={disabled ? undefined : onPointerDown}
       title={`${SPECIAL_NAME[card.kind]} (${pts} b.) – ${SPECIAL_DESC[card.kind]}`}
     >
       <div className="card-corner card-corner-tl card-corner-special">
