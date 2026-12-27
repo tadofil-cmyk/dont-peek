@@ -1,8 +1,4 @@
 import React, { useId } from 'react';
-import axeImg from '../assets/axe.jpg';
-import bootImg from '../assets/boot.jpg';
-import flashlightImg from '../assets/flashlight.jpg';
-import keysImg from '../assets/keys.jpg';
 import menuBgImg from '../assets/menu-bg.jpg';
 import monsterImg from '../assets/monster.jpg';
 import windowBlindImg from '../assets/window-blind.jpg';
@@ -12,17 +8,6 @@ export const ASSETS = {
   menuBg: menuBgImg,
   monster: monsterImg,
   window: windowBlindImg,
-  flashlight: flashlightImg,
-  boot: bootImg,
-  axe: axeImg,
-  keys: keysImg,
-};
-
-export const ITEM_IMG: Partial<Record<ItemType, string>> = {
-  flashlight: flashlightImg,
-  key: keysImg,
-  boot: bootImg,
-  axe: axeImg,
 };
 
 export const COLOR_PALETTE: Record<Color, { bg: string; border: string; accent: string; ink: string }> = {
@@ -148,20 +133,134 @@ export const SpecialIcon: React.FC<{ kind: SpecialKind; size?: number }> = ({ ki
   }
 };
 
-export const BarricadeArt: React.FC<{ className?: string }> = ({ className }) => (
-  <svg viewBox="0 0 160 110" className={className} fill="none">
-    <rect width="160" height="110" fill="#181c20" />
-    <rect x="24" y="12" width="112" height="86" fill="#0e1a24" stroke="#3c2f23" strokeWidth="6" />
-    <line x1="80" y1="12" x2="80" y2="98" stroke="#2a2118" strokeWidth="4" />
-    <line x1="24" y1="55" x2="136" y2="55" stroke="#2a2118" strokeWidth="4" />
-    <rect x="6" y="24" width="148" height="18" rx="2" fill="#6b4a2b" stroke="#0b0c0e" strokeWidth="3" transform="rotate(-7 80 33)" />
-    <rect x="6" y="64" width="148" height="18" rx="2" fill="#7c5632" stroke="#0b0c0e" strokeWidth="3" transform="rotate(6 80 73)" />
-    <rect x="14" y="45" width="132" height="15" rx="2" fill="#593c22" stroke="#0b0c0e" strokeWidth="3" transform="rotate(-1 80 52)" />
-    {[22, 134, 24, 132, 34, 126].map((cx, i) => (
-      <circle key={i} cx={cx} cy={i < 2 ? 33 : i < 4 ? 73 : 52} r="2.6" fill="#c9c2b2" stroke="#0b0c0e" strokeWidth="1.2" />
-    ))}
-  </svg>
-);
+export const ItemIcon: React.FC<{
+  type: ItemType;
+  size?: number;
+  className?: string;
+}> = ({ type, size, className }) => {
+  const uid = useId();
+  const dims = size !== undefined ? { width: size, height: size } : {};
+
+  switch (type) {
+    case 'flashlight':
+      return (
+        <svg {...dims} viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+          <rect x="2" y="9.2" width="9.2" height="5.6" rx="1.4" fill="currentColor" />
+          <path
+            d="M12.3 8.6L16 6.2A0.6 0.6 0 0 1 16.9 6.7V17.3A0.6 0.6 0 0 1 16 17.8L12.3 15.4V8.6Z"
+            fill="currentColor"
+          />
+          <path
+            d="M19.2 8.4L22.1 6.8M19.4 12H22.4M19.2 15.6L22.1 17.2"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+          />
+        </svg>
+      );
+    case 'key':
+      return (
+        <svg {...dims} viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+          <circle cx="7.4" cy="12" r="4.2" stroke="currentColor" strokeWidth="2.4" />
+          <path
+            d="M11.6 12H21.2M16.4 12V16.6M20.2 12V15.6"
+            stroke="currentColor"
+            strokeWidth="2.3"
+            strokeLinecap="round"
+          />
+        </svg>
+      );
+    case 'boot':
+      return (
+        <svg {...dims} viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+          <path
+            d="M5.5 4.2C5.5 3.54 6.04 3 6.7 3H12.5C13.16 3 13.7 3.54 13.7 4.2V10.1C13.7 11.4 14.4 12.1 15.9 12.5L18.8 13.3C20.5 13.8 21.5 15.1 21.5 16.8V17.2H5.5V4.2Z"
+            fill="currentColor"
+          />
+          <path
+            d="M5.5 18.5H11.1V19.9A0.8 0.8 0 0 1 10.3 20.7H6.3A0.8 0.8 0 0 1 5.5 19.9V18.5ZM12.9 18.5H21.5V19.5A1.2 1.2 0 0 1 20.3 20.7H13.7A0.8 0.8 0 0 1 12.9 19.9V18.5Z"
+            fill="currentColor"
+          />
+        </svg>
+      );
+    case 'axe':
+      return (
+        <svg {...dims} viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+          <path
+            d="M4.8 20.2L12.6 7.2"
+            stroke="currentColor"
+            strokeWidth="2.6"
+            strokeLinecap="round"
+          />
+          <path
+            d="M9.6 4.8L12.6 3.1C16.2 4.3 19.2 7.2 20.2 11C18.2 12.7 15.8 13.7 13.2 13.6C13.2 11 12.3 8.9 10.4 7.5L9.6 4.8Z"
+            fill="currentColor"
+          />
+        </svg>
+      );
+    case 'barricade': {
+      const maskId = `barricade-mask-${uid}`;
+      return (
+        <svg {...dims} viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+          <defs>
+            <mask id={maskId} maskUnits="userSpaceOnUse" x="0" y="0" width="24" height="24">
+              <rect x="0" y="0" width="24" height="24" fill="#fff" />
+              <rect
+                x="1.4"
+                y="5"
+                width="21.2"
+                height="6.4"
+                rx="1.6"
+                fill="#000"
+                transform="rotate(-5 12 8.2)"
+              />
+              <rect
+                x="1.4"
+                y="12.6"
+                width="21.2"
+                height="6.4"
+                rx="1.6"
+                fill="#000"
+                transform="rotate(4 12 15.8)"
+              />
+            </mask>
+            <mask id={`${maskId}-planks`} maskUnits="userSpaceOnUse" x="0" y="0" width="24" height="24">
+              <rect x="0" y="0" width="24" height="24" fill="#fff" />
+              <circle cx="6.9" cy="8.2" r="0.95" fill="#000" />
+              <circle cx="17.1" cy="8.2" r="0.95" fill="#000" />
+              <circle cx="6.9" cy="15.8" r="0.95" fill="#000" />
+              <circle cx="17.1" cy="15.8" r="0.95" fill="#000" />
+            </mask>
+          </defs>
+          <g mask={`url(#${maskId})`} fill="currentColor">
+            <rect x="5.4" y="2.8" width="3" height="18.4" rx="0.9" />
+            <rect x="15.6" y="2.8" width="3" height="18.4" rx="0.9" />
+          </g>
+          <g mask={`url(#${maskId}-planks)`}>
+            <rect
+              x="2.2"
+              y="6.1"
+              width="19.6"
+              height="4.2"
+              rx="0.9"
+              fill="currentColor"
+              transform="rotate(-5 12 8.2)"
+            />
+            <rect
+              x="2.2"
+              y="13.7"
+              width="19.6"
+              height="4.2"
+              rx="0.9"
+              fill="currentColor"
+              transform="rotate(4 12 15.8)"
+            />
+          </g>
+        </svg>
+      );
+    }
+  }
+};
 
 export const MonsterArt: React.FC<{ className?: string }> = ({ className }) => (
   <img

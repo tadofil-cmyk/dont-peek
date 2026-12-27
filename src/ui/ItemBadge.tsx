@@ -1,7 +1,7 @@
 import React from 'react';
 import { ITEM_ACTIVE, ITEM_DESC, ITEM_NAME, ITEM_RECIPE } from '../engine/cards';
 import type { ItemType } from '../engine/types';
-import { BarricadeArt, ITEM_IMG } from './art';
+import { ItemIcon } from './art';
 
 interface ItemBadgeProps {
   type: ItemType;
@@ -16,7 +16,6 @@ export const ItemBadge: React.FC<ItemBadgeProps> = ({
   clickable = false,
   onClick,
 }) => {
-  const img = ITEM_IMG[type];
   const active = ITEM_ACTIVE[type];
   const Tag = clickable ? 'button' : 'div';
 
@@ -30,11 +29,7 @@ export const ItemBadge: React.FC<ItemBadgeProps> = ({
       title={`${ITEM_NAME[type]} (${ITEM_RECIPE[type]}) – ${ITEM_DESC[type]}`}
     >
       <div className="item-art-wrap">
-        {img ? (
-          <img src={img} alt={ITEM_NAME[type]} className="item-art-img" />
-        ) : (
-          <BarricadeArt className="item-art-img" />
-        )}
+        <ItemIcon type={type} className="item-art-icon" />
       </div>
       <div className="item-meta">
         <span className="item-name">{ITEM_NAME[type]}</span>

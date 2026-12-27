@@ -19,7 +19,7 @@ import type {
   SpecialKind,
 } from '../engine/types';
 import type { PublicPlayerView } from '../engine/view';
-import { BarricadeArt, DoorIcon, ITEM_IMG, MonsterThumb, PortraitIcon } from './art';
+import { DoorIcon, ItemIcon, MonsterThumb, PortraitIcon } from './art';
 import { CardView } from './CardView';
 import { ItemBadge } from './ItemBadge';
 import type { BotSpeed, UserSettings } from './settings';
@@ -645,7 +645,6 @@ export const ItemDetailModal: React.FC<{
   onStartCraft: () => void;
   onClose: () => void;
 }> = ({ item, canStartCraft, onStartCraft, onClose }) => {
-  const img = ITEM_IMG[item];
   const active = ITEM_ACTIVE[item];
 
   return (
@@ -660,11 +659,7 @@ export const ItemDetailModal: React.FC<{
 
         <div className="item-detail-hero">
           <div className="item-detail-art">
-            {img ? (
-              <img src={img} alt={ITEM_NAME[item]} />
-            ) : (
-              <BarricadeArt className="board-item-svg" />
-            )}
+            <ItemIcon type={item} className="item-detail-icon" />
           </div>
           <div className="item-detail-meta">
             <span className={`item-detail-tag ${active ? 'tag-active' : 'tag-passive'}`}>

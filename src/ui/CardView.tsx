@@ -32,6 +32,7 @@ export const CardView: React.FC<CardViewProps> = ({
       <button
         type="button"
         draggable={false}
+        onDragStart={(e) => e.preventDefault()}
         className={`card-tile ${compact ? 'card-compact' : ''} ${selected ? 'card-selected' : ''} ${
           highlight ? 'card-highlight' : ''
         } ${extraClassName ?? ''}`}
@@ -69,6 +70,7 @@ export const CardView: React.FC<CardViewProps> = ({
     <button
       type="button"
       draggable={false}
+      onDragStart={(e) => e.preventDefault()}
       className={`card-tile card-special card-special-${card.kind} ${compact ? 'card-compact' : ''} ${
         selected ? 'card-selected' : ''
       } ${highlight ? 'card-highlight' : ''} ${extraClassName ?? ''}`}

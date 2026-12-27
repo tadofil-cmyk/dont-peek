@@ -1,16 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { chooseBotAction } from '../ai/bot';
 import { sound } from '../audio/sound';
 import {
   findDefaultCraftIds,
   getCraftableItems,
   isCraftableCard,
-  isNumber,
   ITEM_ACTIVE,
   ITEM_DESC,
   ITEM_NAME,
   ITEM_RECIPE,
-  SPECIAL_NAME,
   SPECIAL_POINTS,
   sumPoints,
   validRecipes,
@@ -24,12 +23,11 @@ import { getPlayerView, type PlayerView, type PublicPlayerView } from '../engine
 import type { LobbySnapshot, MultiplayerRole } from '../multiplayer/types';
 import {
   ASSETS,
-  BarricadeArt,
   CandleIcon,
   CardBackArt,
   DoorIcon,
   EmptyStreetArt,
-  ITEM_IMG,
+  ItemIcon,
   MonsterArt,
   MonsterThumb,
   PortraitIcon,
@@ -119,6 +117,8 @@ interface PendingPointerDrag {
   width: number;
   height: number;
   allowTouchScroll: boolean;
+  startScrollLeft: number;
+  gestureMode: 'pending' | 'scroll';
 }
 
 function pointInElement(x: number, y: number, el: HTMLElement | null, pad = 0): boolean {
@@ -168,11 +168,8 @@ export const GameScreen: React.FC<GameScreenProps> = ({
   const [showGameMenu, setShowGameMenu] = useState(false);
   const [showNotebook, setShowNotebook] = useState(false);
   const [showLogModal, setShowLogModal] = useState(false);
-  const [hasUnreadLog, setHasUnreadLog] = useState(false);
   const [hasUnreadIntel, setHasUnreadIntel] = useState(false);
-  const showLogModalRef = useRef(false);
   const showNotebookRef = useRef(false);
-  showLogModalRef.current = showLogModal;
   showNotebookRef.current = showNotebook;
   const [inspectedItem, setInspectedItem] = useState<ItemType | null>(null);
   const [peekAckRound, setPeekAckRound] = useState<number>(0);
@@ -189,7 +186,6 @@ export const GameScreen: React.FC<GameScreenProps> = ({
   const aiRandRef = useRef<() => number>(makeRng(randomSeed()));
   const initialEvents = remoteView?.events ?? initialState?.events ?? [];
   const lastEventSeqRef = useRef<number>(initialEvents[initialEvents.length - 1]?.seq ?? 0);
-  const logEndRef = useRef<HTMLDivElement | null>(null);
   const blindTimersRef = useRef<number[]>([]);
   const zoneTableRef = useRef<HTMLDivElement | null>(null);
   const windowStageRef = useRef<HTMLDivElement | null>(null);
@@ -390,23 +386,6 @@ export const GameScreen: React.FC<GameScreenProps> = ({
 
     for (const ev of fresh) {
       if (
-        !showLogModalRef.current &&
-        (ev.type === 'spy' ||
-          ev.type === 'spyResult' ||
-          ev.type === 'sneakPeek' ||
-          ev.type === 'sneakPeekResult' ||
-          ev.type === 'steal' ||
-          ev.type === 'stealResult' ||
-          ev.type === 'key' ||
-          ev.type === 'keyResult' ||
-          ev.type === 'rotation' ||
-          ev.type === 'kickFail' ||
-          ev.type === 'axe' ||
-          ev.type === 'axeBreakBarricade')
-      ) {
-        setHasUnreadLog(true);
-      }
-      if (
         !showNotebookRef.current &&
         (ev.type === 'spy' ||
           ev.type === 'spyResult' ||
@@ -488,11 +467,6 @@ export const GameScreen: React.FC<GameScreenProps> = ({
     }
   }, [view.events, view.players, myId, startBlindReveal, clearBlindTimers]);
 
-  // Automatický scroll logu
-  useEffect(() => {
-    logEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-  }, [view.log.length]);
-
   // Ťahy AI botov (len pre lokálny Singleplayer; v multiplayeri ich riadi autoritatívny Host)
   useEffect(() => {
     if (multiplayer || !game) return;
@@ -546,18 +520,28 @@ export const GameScreen: React.FC<GameScreenProps> = ({
   }
   dispatchRef.current = dispatch;
 
-  function resolveDropTarget(x: number, y: number, card: Card): DragTarget | null {
-    if (pointInElement(x, y, zoneTableRef.current, 8)) {
+  function resolveDropTarget(
+    x: number,
+    y: number,
+    card: Card,
+    centerX?: number,
+    centerY?: number,
+  ): DragTarget | null {
+    const hits = (el: HTMLElement | null, pad: number) =>
+      pointInElement(x, y, el, pad) ||
+      (centerX !== undefined && centerY !== undefined && pointInElement(centerX, centerY, el, pad));
+
+    if (hits(zoneTableRef.current, 14)) {
       return { kind: 'table' };
     }
-    if (card.kind === 'rotation' && pointInElement(x, y, windowStageRef.current, 6)) {
+    if (card.kind === 'rotation' && hits(windowStageRef.current, 10)) {
       return { kind: 'window' };
     }
     if (card.kind === 'steal' || card.kind === 'spy') {
       for (const opp of opponentsRef.current) {
         if (!opp.alive) continue;
         if (card.kind === 'steal' && opp.handCount === 0) continue;
-        if (pointInElement(x, y, opponentRefs.current[opp.id] ?? null, 6)) {
+        if (hits(opponentRefs.current[opp.id] ?? null, 8)) {
           return { kind: 'opponent', oppId: opp.id };
         }
       }
@@ -567,13 +551,17 @@ export const GameScreen: React.FC<GameScreenProps> = ({
 
   function handleHandCardPointerDown(e: React.PointerEvent<HTMLButtonElement>, card: Card) {
     if (!canPlayHandCard) return;
-    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (e.pointerType === 'mouse') {
+      if (e.button !== 0) return;
+      e.preventDefault();
+    }
 
     stopPointerDrag();
 
     const rect = e.currentTarget.getBoundingClientRect();
     const strip = handStripRef.current;
-    const allowTouchScroll = Boolean(strip && strip.scrollWidth > strip.clientWidth + 4);
+    const allowTouchScroll = Boolean(strip && strip.scrollWidth > strip.clientWidth + 2);
+    const startScrollLeft = strip ? strip.scrollLeft : 0;
 
     const pending: PendingPointerDrag = {
       card,
@@ -586,6 +574,8 @@ export const GameScreen: React.FC<GameScreenProps> = ({
       width: rect.width,
       height: rect.height,
       allowTouchScroll,
+      startScrollLeft,
+      gestureMode: 'pending',
     };
     dragPendingRef.current = pending;
 
@@ -600,7 +590,9 @@ export const GameScreen: React.FC<GameScreenProps> = ({
       const active = dragStateRef.current;
       if (active) {
         if (ev.pointerId !== active.pointerId) return;
-        const hoverTarget = resolveDropTarget(ev.clientX, ev.clientY, active.card);
+        const cx = ev.clientX - active.offsetX + active.width / 2;
+        const cy = ev.clientY - active.offsetY + active.height / 2;
+        const hoverTarget = resolveDropTarget(ev.clientX, ev.clientY, active.card, cx, cy);
         const next: DragState = {
           ...active,
           x: ev.clientX,
@@ -614,20 +606,39 @@ export const GameScreen: React.FC<GameScreenProps> = ({
 
       const p = dragPendingRef.current;
       if (!p || ev.pointerId !== p.pointerId) return;
+
       const dx = ev.clientX - p.startX;
       const dy = ev.clientY - p.startY;
-      const threshold = p.pointerType === 'touch' ? 10 : 7;
 
+      if (p.gestureMode === 'scroll') {
+        if (handStripRef.current) {
+          handStripRef.current.scrollLeft = p.startScrollLeft - dx;
+        }
+        suppressClickUntilRef.current = Date.now() + 250;
+        return;
+      }
+
+      const threshold = p.pointerType === 'touch' ? 8 : 6;
       if (Math.hypot(dx, dy) < threshold) return;
 
-      if (p.pointerType === 'touch' && p.allowTouchScroll && Math.abs(dx) > Math.abs(dy) * 1.4) {
-        stopPointerDrag();
-        return;
+      if (p.pointerType === 'touch' && p.allowTouchScroll) {
+        const isUpwardDrag = dy < -5 && Math.abs(dy) >= Math.abs(dx) * 0.42;
+        const isLeftEdgeDrag = dx < -5 && p.startScrollLeft <= 2 && Math.abs(dx) >= Math.abs(dy);
+        if (!isUpwardDrag && !isLeftEdgeDrag) {
+          p.gestureMode = 'scroll';
+          if (handStripRef.current) {
+            handStripRef.current.scrollLeft = p.startScrollLeft - dx;
+          }
+          suppressClickUntilRef.current = Date.now() + 250;
+          return;
+        }
       }
 
       dragPendingRef.current = null;
       sound.playClick();
       setMode({ kind: 'none' });
+      const cx = ev.clientX - p.offsetX + p.width / 2;
+      const cy = ev.clientY - p.offsetY + p.height / 2;
       const started: DragState = {
         card: p.card,
         pointerId: p.pointerId,
@@ -637,7 +648,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
         offsetY: p.offsetY,
         width: p.width,
         height: p.height,
-        hoverTarget: resolveDropTarget(ev.clientX, ev.clientY, p.card),
+        hoverTarget: resolveDropTarget(ev.clientX, ev.clientY, p.card, cx, cy),
       };
       dragStateRef.current = started;
       setDragState(started);
@@ -647,8 +658,10 @@ export const GameScreen: React.FC<GameScreenProps> = ({
       const active = dragStateRef.current;
       const p = dragPendingRef.current;
       if (active && ev.pointerId === active.pointerId) {
+        const cx = ev.clientX - active.offsetX + active.width / 2;
+        const cy = ev.clientY - active.offsetY + active.height / 2;
         suppressClickUntilRef.current = Date.now() + 250;
-        const dropTarget = resolveDropTarget(ev.clientX, ev.clientY, active.card);
+        const dropTarget = resolveDropTarget(ev.clientX, ev.clientY, active.card, cx, cy);
         stopPointerDrag();
         if (!dropTarget) return;
         if (dropTarget.kind === 'table') {
@@ -673,6 +686,9 @@ export const GameScreen: React.FC<GameScreenProps> = ({
         return;
       }
       if (p && ev.pointerId === p.pointerId) {
+        if (p.gestureMode === 'scroll') {
+          suppressClickUntilRef.current = Date.now() + 250;
+        }
         stopPointerDrag();
       }
     };
@@ -999,25 +1015,29 @@ export const GameScreen: React.FC<GameScreenProps> = ({
             </span>
           )}
           <span className="night-pill">NOC {view.round}</span>
+          <span
+            className={`top-door-pill door-pill-${view.knowledge.door}`}
+            title={`Dvere do ulice: ${
+              view.knowledge.door === 'unlocked'
+                ? 'Odomknuté'
+                : view.knowledge.door === 'locked'
+                  ? 'Zamknuté'
+                  : 'Neznáme (?)'
+            }`}
+          >
+            <DoorIcon state={view.knowledge.door} size={17} />
+            <span>
+              {view.knowledge.door === 'unlocked'
+                ? 'Dvere: Odomknuté'
+                : view.knowledge.door === 'locked'
+                  ? 'Dvere: Zamknuté'
+                  : 'Dvere: ?'}
+            </span>
+          </span>
           <span className="turn-pill">{turnBadgeText}</span>
         </div>
         <div className="top-bar-right">
           <div className="quick-intel-pill" role="group" aria-label="Rýchly prístup">
-            <button
-              type="button"
-              className="btn btn-sm btn-secondary quick-intel-btn quick-log-btn"
-              onClick={() => {
-                sound.unlock();
-                sound.playClick();
-                setHasUnreadLog(false);
-                setShowLogModal(true);
-              }}
-              aria-label="Záznam noci"
-              title="Záznam noci"
-            >
-              <span aria-hidden="true">📜</span>
-              {hasUnreadLog && <span className="unread-dot" aria-label="Nové udalosti" />}
-            </button>
             <button
               type="button"
               className="btn btn-sm btn-secondary quick-intel-btn quick-notebook-btn"
@@ -1327,7 +1347,10 @@ export const GameScreen: React.FC<GameScreenProps> = ({
                 <div className="blind-cord-line" />
                 <div className="blind-cord-ring" />
                 {canSneakPeek && !blindPeek && (
-                  <span className="blind-pull-hint">👁 −1</span>
+                  <span className="blind-pull-hint">
+                    <CandleIcon lit={true} size={11} />
+                    <span>−1</span>
+                  </span>
                 )}
               </div>
             </div>
@@ -1363,35 +1386,6 @@ export const GameScreen: React.FC<GameScreenProps> = ({
             )}
           </div>
         </div>
-
-        {/* Pravý stĺpec: Dvere & Log */}
-        <div className="side-column comic-box">
-          <div className={`door-widget door-${view.knowledge.door}`}>
-            <DoorIcon state={view.knowledge.door} size={36} />
-            <div>
-              <div className="door-title">DVERE DO ULICE</div>
-              <div className="door-status">
-                {view.knowledge.door === 'unlocked'
-                  ? 'Odomknuté'
-                  : view.knowledge.door === 'locked'
-                    ? 'Zamknuté'
-                    : 'Neznáme (?)'}
-              </div>
-            </div>
-          </div>
-
-          <div className="event-log">
-            <div className="event-log-title">ZÁZNAM NOCI</div>
-            <div className="event-log-scroll">
-              {view.log.slice(-30).map((entry) => (
-                <div key={entry.id} className={`log-line log-${entry.kind}`}>
-                  {entry.text}
-                </div>
-              ))}
-              <div ref={logEndRef} />
-            </div>
-          </div>
-        </div>
       </section>
 
       {/* Spoločná ponuka predmetov priamo na hernej ploche */}
@@ -1407,7 +1401,6 @@ export const GameScreen: React.FC<GameScreenProps> = ({
         ) : (
           <div className="shelf-cards">
             {view.availableItems.map((itemType) => {
-              const img = ITEM_IMG[itemType];
               const canCraftThisNow = mode.kind === 'craft' && craftRecipes.includes(itemType);
               const playerHasCards =
                 isMyTurn &&
@@ -1428,11 +1421,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
                   title={`${ITEM_NAME[itemType]} (${ITEM_RECIPE[itemType]}) – ${ITEM_DESC[itemType]}`}
                 >
                   <div className="board-item-art">
-                    {img ? (
-                      <img src={img} alt={ITEM_NAME[itemType]} />
-                    ) : (
-                      <BarricadeArt className="board-item-svg" />
-                    )}
+                    <ItemIcon type={itemType} className="board-item-icon" />
                     <span className="board-item-kind">
                       {ITEM_ACTIVE[itemType] ? 'AKTÍVNY' : 'PASÍVNY'}
                     </span>
@@ -1846,7 +1835,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
             <div className="zone-label">RUKA ({myHand.length})</div>
             <div
               ref={handStripRef}
-              className="cards-strip hand-strip"
+              className={`cards-strip hand-strip ${dragState ? 'hand-strip-dragging' : ''}`}
               data-hand-bucket={
                 myHand.length >= 9
                   ? '9'
@@ -1883,7 +1872,6 @@ export const GameScreen: React.FC<GameScreenProps> = ({
 
                   const extraClasses = [
                     canPlayHandCard ? 'card-draggable' : '',
-                    canPlayHandCard && myHand.length <= 6 ? 'card-touch-lock' : '',
                     dragState?.card.id === c.id ? 'card-dragging-source' : '',
                   ]
                     .filter(Boolean)
@@ -1900,15 +1888,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
                       }
                       disabled={disabled}
                       extraClassName={extraClasses}
-                      badge={
-                        isDiscarding && discardSelectedIds.includes(c.id)
-                          ? 'ODHODIŤ'
-                          : isMyTurn && view.phase === 'main' && mode.kind === 'none' && !isNumber(c) && c.kind !== 'universal'
-                            ? SPECIAL_NAME[c.kind] === 'Rotation'
-                              ? 'AKCIA'
-                              : 'CIEĽ'
-                            : undefined
-                      }
+                      badge={isDiscarding && discardSelectedIds.includes(c.id) ? 'ODHODIŤ' : undefined}
                       onClick={() => handleHandCardClick(c)}
                       onPointerDown={(e) => handleHandCardPointerDown(e, c)}
                     />
@@ -2044,7 +2024,6 @@ export const GameScreen: React.FC<GameScreenProps> = ({
                 onClick={() => {
                   sound.playClick();
                   setShowGameMenu(false);
-                  setHasUnreadLog(false);
                   setShowLogModal(true);
                 }}
               >
@@ -2264,20 +2243,22 @@ export const GameScreen: React.FC<GameScreenProps> = ({
         />
       )}
 
-      {dragState && (
-        <div
-          className="drag-card-ghost"
-          aria-hidden="true"
-          style={{
-            left: dragState.x - dragState.offsetX,
-            top: dragState.y - dragState.offsetY,
-            width: dragState.width,
-            height: dragState.height,
-          }}
-        >
-          <CardView card={dragState.card} />
-        </div>
-      )}
+      {dragState &&
+        createPortal(
+          <div
+            className="drag-card-ghost"
+            aria-hidden="true"
+            style={{
+              left: dragState.x - dragState.offsetX,
+              top: dragState.y - dragState.offsetY,
+              width: dragState.width,
+              height: dragState.height,
+            }}
+          >
+            <CardView card={dragState.card} />
+          </div>,
+          document.body,
+        )}
     </div>
   );
 };
