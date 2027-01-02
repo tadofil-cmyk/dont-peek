@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { sound } from '../audio/sound';
+import { useLanguage } from '../i18n';
 import { ASSETS } from './art';
 
 interface SetupScreenProps {
@@ -15,6 +16,7 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
   onStart,
   onBack,
 }) => {
+  const { t } = useLanguage();
   const [playerCount, setPlayerCount] = useState<number>(4);
 
   return (
@@ -25,13 +27,13 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
         type="button"
         className={`btn btn-sm mute-floating ${muted ? 'btn-danger' : 'btn-secondary'}`}
         onClick={onToggleMute}
-        title={muted ? 'Zapnúť zvuk a hudbu' : 'Stíšiť zvuk (Mute)'}
+        title={muted ? t.menu.unmuteTitle : t.menu.muteTitle}
       >
-        {muted ? '🔇 Stíšené' : '🔊 Zvuk'}
+        {muted ? `🔇 ${t.menu.muted}` : `🔊 ${t.menu.sound}`}
       </button>
       <div className="setup-panel comic-box">
         <div className="modal-header">
-          <h2>PRÍPRAVA NOCI</h2>
+          <h2>{t.setup.title}</h2>
           <button
             type="button"
             className="btn btn-ghost"
@@ -40,12 +42,12 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
               onBack();
             }}
           >
-            ← Späť
+            {t.common.back}
           </button>
         </div>
 
         <div className="setup-field">
-          <span>Počet hráčov v dome</span>
+          <span>{t.setup.playerCount}</span>
           <div className="btn-group">
             {[3, 4, 5].map((n) => (
               <button
@@ -57,28 +59,28 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
                   setPlayerCount(n);
                 }}
               >
-                {n} hráči {n === 4 ? '(odporúčané)' : ''}
+                {t.setup.playersBtn(n, n === 4)}
               </button>
             ))}
           </div>
         </div>
 
         <div className="setup-field">
-          <span>Účastníci noci</span>
+          <span>{t.setup.participants}</span>
           <div className="setup-bots">
             <div className="setup-bot-chip setup-anon-chip">
               <span className="anon-avatar" aria-hidden="true">?</span>
-              <span>Hráč 1 (Ty)</span>
+              <span>{t.common.playerNum(1)} {t.setup.youSuffix}</span>
             </div>
             {Array.from({ length: playerCount - 1 }, (_, i) => (
               <div key={i} className="setup-bot-chip setup-anon-chip">
                 <span className="anon-avatar" aria-hidden="true">🤖</span>
-                <span>AI Bot {i + 1}</span>
+                <span>{t.common.aiBotNum(i + 1)}</span>
               </div>
             ))}
           </div>
           <p className="muted setup-anon-note">
-            Postavy sa pridelia náhodne a tajne až pri štarte hry.
+            {t.setup.anonNote}
           </p>
         </div>
 
@@ -92,7 +94,7 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
             onStart(playerCount);
           }}
         >
-          Vstúpiť do domu (Noc 1)
+          {t.setup.enterHouse}
         </button>
       </div>
     </div>

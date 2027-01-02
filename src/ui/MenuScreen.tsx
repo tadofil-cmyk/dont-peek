@@ -1,5 +1,6 @@
 import React from 'react';
 import { sound } from '../audio/sound';
+import { LanguageToggle, useLanguage } from '../i18n';
 import { ASSETS } from './art';
 
 interface MenuScreenProps {
@@ -35,6 +36,7 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({
   onOpenRules,
   onOpenSettings,
 }) => {
+  const { t } = useLanguage();
   const act = (fn: () => void) => () => {
     sound.unlock();
     sound.playClick();
@@ -61,8 +63,9 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({
         ))}
       </div>
 
-      {/* Horné minimálne ovládanie audia a fullscreen */}
+      {/* Horné minimálne ovládanie audia, jazyka a fullscreen */}
       <div className="menu-floating-bar">
+        <LanguageToggle compact />
         {fullscreenSupported && onToggleFullscreen && (
           <button
             type="button"
@@ -72,11 +75,11 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({
               sound.playClick();
               onToggleFullscreen();
             }}
-            title={isFullscreen ? 'Ukončiť celú obrazovku' : 'Celá obrazovka (Fullscreen)'}
-            aria-label={isFullscreen ? 'Ukončiť celú obrazovku' : 'Celá obrazovka'}
+            title={isFullscreen ? t.menu.fullscreenExitTitle : t.menu.fullscreenEnterTitle}
+            aria-label={isFullscreen ? t.menu.fullscreenExit : t.menu.fullscreenEnter}
           >
             {isFullscreen ? '🗗' : '⛶'}
-            <span className="btn-label"> {isFullscreen ? 'Okno' : 'Celá obr.'}</span>
+            <span className="btn-label"> {isFullscreen ? t.menu.windowShort : t.menu.fullscreenShort}</span>
           </button>
         )}
         <button
@@ -87,10 +90,10 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({
             sound.playClick();
             onToggleMusic();
           }}
-          title={musicEnabled ? 'Vypnúť atmosférickú hudbu' : 'Zapnúť atmosférickú hudbu'}
+          title={musicEnabled ? t.menu.musicDisableTitle : t.menu.musicEnableTitle}
         >
           {musicEnabled ? '🎵' : '🎶'}
-          <span className="btn-label"> {musicEnabled ? 'Hudba' : 'Hudba vyp.'}</span>
+          <span className="btn-label"> {musicEnabled ? t.menu.musicOn : t.menu.musicOff}</span>
         </button>
         <button
           type="button"
@@ -99,15 +102,15 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({
             sound.unlock();
             onToggleMute();
           }}
-          title={muted ? 'Zapnúť zvuk a hudbu' : 'Stíšiť zvuk (Mute)'}
+          title={muted ? t.menu.unmuteTitle : t.menu.muteTitle}
         >
           {muted ? '🔇' : '🔊'}
-          <span className="btn-label"> {muted ? 'Stíšené' : 'Zvuk'}</span>
+          <span className="btn-label"> {muted ? t.menu.muted : t.menu.sound}</span>
         </button>
       </div>
 
       {/* Horný názov hry + spodný kompaktný panel tlačidiel */}
-      <h1 className="menu-title">DON&apos;T PEEK</h1>
+      <h1 className="menu-title">{t.game.brand}</h1>
 
       <main className="menu-landing">
         <div className="menu-dock">
@@ -117,20 +120,20 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({
               className="btn menu-cta-play"
               onClick={act(onNewGame)}
             >
-              <span>▶ Nová hra</span>
-              <span className="menu-cta-sub">PROTI AI</span>
+              <span>▶ {t.menu.newGame}</span>
+              <span className="menu-cta-sub">{t.menu.vsAi}</span>
             </button>
 
             <div className="menu-online-btns">
               <button type="button" className="btn menu-online-btn" onClick={act(onCreateRoom)}>
-                🏠 Vytvoriť miestnosť
+                {t.menu.createRoom}
               </button>
               <button
                 type="button"
                 className="btn menu-online-btn"
                 onClick={act(onJoinRoom)}
               >
-                🔑 Pripojiť sa kódom
+                {t.menu.joinRoom}
               </button>
             </div>
           </div>
@@ -141,21 +144,21 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({
               className="btn menu-sec-btn"
               onClick={act(onOpenTutorial)}
             >
-              🎓 Tutoriál
+              {t.menu.tutorial}
             </button>
             <button
               type="button"
               className="btn menu-sec-btn"
               onClick={act(onOpenSettings)}
             >
-              ⚙ Nastavenia
+              {t.menu.settings}
             </button>
             <button
               type="button"
               className="btn menu-sec-btn"
               onClick={act(onOpenRules)}
             >
-              ? Pravidlá
+              {t.menu.rules}
             </button>
           </div>
         </div>

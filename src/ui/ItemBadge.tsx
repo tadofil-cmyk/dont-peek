@@ -1,6 +1,7 @@
 import React from 'react';
-import { ITEM_ACTIVE, ITEM_DESC, ITEM_NAME, ITEM_RECIPE } from '../engine/cards';
+import { ITEM_ACTIVE } from '../engine/cards';
 import type { ItemType } from '../engine/types';
+import { useLanguage } from '../i18n';
 import { ItemIcon } from './art';
 
 interface ItemBadgeProps {
@@ -16,7 +17,9 @@ export const ItemBadge: React.FC<ItemBadgeProps> = ({
   clickable = false,
   onClick,
 }) => {
+  const { t } = useLanguage();
   const active = ITEM_ACTIVE[type];
+  const info = t.items[type];
   const Tag = clickable ? 'button' : 'div';
 
   return (
@@ -26,15 +29,17 @@ export const ItemBadge: React.FC<ItemBadgeProps> = ({
         active ? 'item-active' : 'item-passive'
       }`}
       onClick={clickable ? onClick : undefined}
-      title={`${ITEM_NAME[type]} (${ITEM_RECIPE[type]}) – ${ITEM_DESC[type]}`}
+      title={`${info.name} (${info.recipe}) – ${info.desc}`}
     >
       <div className="item-art-wrap">
         <ItemIcon type={type} className="item-art-icon" />
       </div>
       <div className="item-meta">
-        <span className="item-name">{ITEM_NAME[type]}</span>
+        <span className="item-name">{info.name}</span>
         {size === 'md' && (
-          <span className="item-tag">{active ? (clickable ? 'POUŽIŤ' : 'AKTÍVNY') : 'PASÍVNY'}</span>
+          <span className="item-tag">
+            {active ? (clickable ? t.itemTags.use : t.itemTags.active) : t.itemTags.passive}
+          </span>
         )}
       </div>
     </Tag>

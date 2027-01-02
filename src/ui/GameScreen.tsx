@@ -7,19 +7,16 @@ import {
   getCraftableItems,
   isCraftableCard,
   ITEM_ACTIVE,
-  ITEM_DESC,
-  ITEM_NAME,
-  ITEM_RECIPE,
   SPECIAL_POINTS,
   sumPoints,
   validRecipes,
-  WINDOW_NAME,
 } from '../engine/cards';
 import { APP_VERSION } from '../engine/config';
 import { applyAction, canPerformAction } from '../engine/engine';
 import { makeRng, randomSeed } from '../engine/rng';
 import type { Action, Card, GameState, ItemType, WindowCard } from '../engine/types';
 import { getPlayerView, type PlayerView, type PublicPlayerView } from '../engine/view';
+import { useLanguage } from '../i18n';
 import type { LobbySnapshot, MultiplayerRole } from '../multiplayer/types';
 import {
   ASSETS,
@@ -163,6 +160,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
   onOpenTutorial,
   onOpenSettings,
 }) => {
+  const { t, formatRole, translateErr } = useLanguage();
   const [game, setGame] = useState<GameState | null>(initialState ?? null);
   const [mode, setMode] = useState<PendingMode>({ kind: 'none' });
   const [showGameMenu, setShowGameMenu] = useState(false);
@@ -375,10 +373,10 @@ export const GameScreen: React.FC<GameScreenProps> = ({
   useEffect(() => {
     if (!multiplayer?.actionError) return;
     setDiscardSubmitting(false);
-    setErrorToast(multiplayer.actionError.message);
-    const t = window.setTimeout(() => setErrorToast(null), 2800);
-    return () => window.clearTimeout(t);
-  }, [multiplayer?.actionError]);
+    setErrorToast(translateErr(multiplayer.actionError.message));
+    const tTimer = window.setTimeout(() => setErrorToast(null), 2800);
+    return () => window.clearTimeout(tTimer);
+  }, [multiplayer?.actionError, translateErr]);
 
   const showPeekOverlay =
     view.roundResult !== null &&
@@ -425,7 +423,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
             sound.playWhisper();
             setBlindTwitch(true);
             window.setTimeout(() => setBlindTwitch(false), 680);
-            triggerCallout('ŠUCH... (Sneak Peek)', 'info');
+            triggerCallout(t.game.calloutSneak, 'info');
           }
           break;
         case 'sneakPeekResult':
@@ -439,43 +437,45 @@ export const GameScreen: React.FC<GameScreenProps> = ({
           break;
         case 'rotation':
           sound.playWhisper();
-          triggerCallout('ROTATION!', 'info');
+          triggerCallout(t.game.calloutRotation, 'info');
           break;
         case 'steal':
           sound.playCard();
-          triggerCallout('SLEPÁ VÝMENA!', 'info');
+          triggerCallout(t.game.calloutSteal, 'info');
           break;
         case 'spy':
           sound.playWhisper();
           break;
         case 'spyResult':
           if (ev.player === myId) {
+            const target = view.players[ev.target];
             setSpyPopup({
-              targetName: view.players[ev.target]?.name ?? 'Súper',
+              targetName: target ? formatRole(target.portrait) : t.common.opponentFallback,
               cards: ev.cards,
             });
           }
           break;
         case 'craft':
           sound.playCraft();
-          triggerCallout(`VYROBENÉ: ${ITEM_NAME[ev.item].toUpperCase()}!`, 'good');
+          triggerCallout(t.game.calloutCrafted(t.items[ev.item].name), 'good');
           break;
         case 'key':
           sound.playLock();
-          triggerCallout('CVAK!', 'info');
+          triggerCallout(t.game.calloutKey, 'info');
           break;
         case 'kickFail':
           sound.playKick(true);
-          triggerCallout('ZAMKNUTÉ!', 'danger');
+          triggerCallout(t.game.calloutLocked, 'danger');
           break;
         case 'axe':
           sound.playAxe();
-          triggerCallout(`SEKERA! SANITY → ${ev.level}`, 'danger');
+          triggerCallout(t.game.calloutAxe(ev.level), 'danger');
           break;
         case 'axeBreakBarricade': {
           sound.playAxe();
-          const victimName = view.players[ev.target]?.name ?? 'Súper';
-          triggerCallout(`BARIKÁDA ROZBITÁ! (${victimName})`, 'danger');
+          const victim = view.players[ev.target];
+          const victimName = victim ? formatRole(victim.portrait) : t.common.opponentFallback;
+          triggerCallout(t.game.calloutBarricadeBroken(victimName), 'danger');
           break;
         }
       }
@@ -526,7 +526,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
     const err = canPerformAction(game, action);
     if (err) {
       setDiscardSubmitting(false);
-      setErrorToast(err);
+      setErrorToast(translateErr(err));
       window.setTimeout(() => setErrorToast(null), 2600);
       return;
     }
@@ -765,7 +765,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
   function toggleCraftCard(card: Card) {
     if (mode.kind !== 'craft') return;
     if (!isCraftableCard(card)) {
-      setErrorToast('Špeciálne karty (Rotation, Steal Blind, Spy) sa nedajú použiť v žiadnom recepte.');
+      setErrorToast(t.game.toastSpecialInRecipe);
       window.setTimeout(() => setErrorToast(null), 2400);
       return;
     }
@@ -782,7 +782,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
     if (!isMyTurn) return;
 
     if (view.phase === 'draw') {
-      setErrorToast('Najprv si dober 1 kartu z otvorenej ponuky alebo naslepo z balíčka.');
+      setErrorToast(t.game.toastDrawFirst);
       window.setTimeout(() => setErrorToast(null), 2200);
       return;
     }
@@ -809,7 +809,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
     }
 
     if (view.turnState.cardActions >= view.config.cardActionsPerTurn) {
-      setErrorToast('Už si minul obe kartové akcie v tomto ťahu.');
+      setErrorToast(t.game.toastNoActions);
       window.setTimeout(() => setErrorToast(null), 2200);
       return;
     }
@@ -930,7 +930,9 @@ export const GameScreen: React.FC<GameScreenProps> = ({
     (o) => o.alive && o.items.some((i) => i.type === 'barricade'),
   );
 
-  const currentActorName = view.players[view.current]?.name ?? '';
+  const currentActorName = view.players[view.current]
+    ? formatRole(view.players[view.current].portrait)
+    : '';
   const activePlayerOffline =
     Boolean(multiplayer) &&
     (view.phase === 'draw' || view.phase === 'main' || view.phase === 'discard') &&
@@ -964,16 +966,16 @@ export const GameScreen: React.FC<GameScreenProps> = ({
       return;
     }
     if (isMyTurn && view.phase === 'draw') {
-      setErrorToast('Najprv si vyber 1 kartu z ponuky alebo potiahni naslepo z balíčka.');
+      setErrorToast(t.game.toastDrawFirst);
       window.setTimeout(() => setErrorToast(null), 2200);
       return;
     }
     if (isMyTurn && view.phase === 'main') {
       if (me.sanity < view.config.sneakPeekMinSanity) {
-        setErrorToast('Pri Sanity 1 sa nedá robiť Sneak Peek.');
+        setErrorToast(t.game.toastSneakAtOne);
         window.setTimeout(() => setErrorToast(null), 2400);
       } else if (view.turnState.sneakPeeked) {
-        setErrorToast('V tomto ťahu si už cez roletu nakukol.');
+        setErrorToast(t.game.toastAlreadyPeeked);
         window.setTimeout(() => setErrorToast(null), 2400);
       }
     }
@@ -997,25 +999,34 @@ export const GameScreen: React.FC<GameScreenProps> = ({
 
   const turnBadgeText =
     view.phase === 'roundEnd'
-      ? 'Vyhodnotenie noci'
+      ? t.game.turnRoundEnd
       : view.phase === 'gameOver'
-        ? 'Koniec hry'
+        ? t.game.turnGameOver
         : isDiscarding
-          ? 'TVOJ ŤAH • ODHOĎ'
+          ? t.game.turnYoursDiscard
           : isDrawing
-            ? 'TVOJ ŤAH • DOBRATIE'
+            ? t.game.turnYoursDraw
             : isMyTurn
-              ? 'TVOJ ŤAH'
+              ? t.game.turnYours
               : view.phase === 'discard'
-                ? `${currentActorName} odhadzuje...`
-                : `Na ťahu: ${currentActorName}`;
+                ? t.game.turnOtherDiscarding(currentActorName)
+                : t.game.turnOther(currentActorName);
+
+  const doorFullLabel =
+    view.knowledge.door === 'unlocked'
+      ? t.game.doorUnlocked
+      : view.knowledge.door === 'locked'
+        ? t.game.doorLocked
+        : t.game.doorUnknown;
 
   const doorShortLabel =
     view.knowledge.door === 'unlocked'
-      ? 'Odomk.'
+      ? t.game.doorShortUnlocked
       : view.knowledge.door === 'locked'
-        ? 'Zamk.'
-        : 'Dvere ?';
+        ? t.game.doorShortLocked
+        : t.game.doorShortUnknown;
+
+  const myDisplayName = formatRole(me.portrait);
 
   return (
     <div className={`game-screen ${me.alive && me.sanity <= 2 ? 'low-sanity-active' : ''}`}>
@@ -1026,42 +1037,28 @@ export const GameScreen: React.FC<GameScreenProps> = ({
       {/* Horná lišta */}
       <header className="top-bar">
         <div className="top-bar-left">
-          <span className="brand-mini">DON'T PEEK</span>
+          <span className="brand-mini">{t.game.brand}</span>
           {multiplayer && (
             <span
               className="online-pill"
-              title={`Online miestnosť ${multiplayer.roomCode} (${
-                multiplayer.role === 'host' ? 'Hostiteľ' : 'Klient'
-              })`}
+              title={t.game.onlineRoomTitle(multiplayer.roomCode, multiplayer.role === 'host')}
             >
               🌐 {multiplayer.roomCode}
-              {multiplayer.role === 'host' ? ' • HOST' : ''}
+              {multiplayer.role === 'host' ? ` • ${t.common.host}` : ''}
             </span>
           )}
-          <span className="night-pill">NOC {view.round}</span>
+          <span className="night-pill">{t.game.night(view.round)}</span>
           <span
             className={`top-door-pill door-pill-${view.knowledge.door}`}
-            title={`Dvere do ulice: ${
-              view.knowledge.door === 'unlocked'
-                ? 'Odomknuté'
-                : view.knowledge.door === 'locked'
-                  ? 'Zamknuté'
-                  : 'Neznáme (?)'
-            }`}
+            title={t.game.doorTooltip(doorFullLabel)}
           >
             <DoorIcon state={view.knowledge.door} size={17} />
-            <span>
-              {view.knowledge.door === 'unlocked'
-                ? 'Dvere: Odomknuté'
-                : view.knowledge.door === 'locked'
-                  ? 'Dvere: Zamknuté'
-                  : 'Dvere: ?'}
-            </span>
+            <span>{t.game.doorPrefix(doorFullLabel)}</span>
           </span>
           <span className="turn-pill">{turnBadgeText}</span>
         </div>
         <div className="top-bar-right">
-          <div className="quick-intel-pill" role="group" aria-label="Rýchly prístup">
+          <div className="quick-intel-pill" role="group" aria-label={t.game.quickAccessAria}>
             <button
               type="button"
               className="btn btn-sm btn-secondary quick-intel-btn quick-notebook-btn"
@@ -1071,11 +1068,11 @@ export const GameScreen: React.FC<GameScreenProps> = ({
                 setHasUnreadIntel(false);
                 setShowNotebook(true);
               }}
-              aria-label="Detektívny zápisník"
-              title="Detektívny zápisník"
+              aria-label={t.game.notebookTitle}
+              title={t.game.notebookTitle}
             >
               <span aria-hidden="true">📓</span>
-              {hasUnreadIntel && <span className="unread-dot" aria-label="Nové informácie" />}
+              {hasUnreadIntel && <span className="unread-dot" aria-label={t.game.newIntelAria} />}
             </button>
           </div>
           <button
@@ -1088,10 +1085,10 @@ export const GameScreen: React.FC<GameScreenProps> = ({
             }}
             aria-haspopup="dialog"
             aria-expanded={showGameMenu}
-            title="Menu hry, zvuk, tutoriál, pravidlá a nastavenia"
+            title={t.game.menuBtnTitle}
           >
             <span aria-hidden="true">☰</span>
-            <span> Menu</span>
+            <span> {t.game.menuBtn}</span>
           </button>
         </div>
       </header>
@@ -1142,38 +1139,38 @@ export const GameScreen: React.FC<GameScreenProps> = ({
                 <PortraitIcon id={opp.portrait} alive={opp.alive} size={32} />
                 <div className="opp-title">
                   <div className="opp-name">
-                    <span className="opp-name-text">{opp.name}</span>
-                    {!opp.alive && <span className="dead-tag">VYRADENÝ</span>}
+                    <span className="opp-name-text">{formatRole(opp.portrait)}</span>
+                    {!opp.alive && <span className="dead-tag">{t.common.eliminated}</span>}
                     {multiplayer &&
                       opp.isHuman &&
                       multiplayer.lobby.players.some(
                         (lp) => lp.playerId === opp.id && !lp.online,
-                      ) && <span className="offline-tag">OFFLINE</span>}
+                      ) && <span className="offline-tag">{t.common.offline.toUpperCase()}</span>}
                   </div>
-                  <div className="candles-row" title={`Sanity: ${opp.sanity} / 7`}>
+                  <div className="candles-row" title={t.game.sanityTitle(opp.sanity, view.config.maxSanity)}>
                     {Array.from({ length: view.config.maxSanity }).map((_, i) => (
                       <CandleIcon key={i} lit={i < opp.sanity} size={11} />
                     ))}
                     <span className="sanity-num">{opp.sanity}</span>
                   </div>
                 </div>
-                <span className="opp-sanity-compact" title={`Sanity: ${opp.sanity} / 7`}>
+                <span className="opp-sanity-compact" title={t.game.sanityTitle(opp.sanity, view.config.maxSanity)}>
                   🕯{opp.sanity}
                 </span>
               </div>
 
               <div className="opp-stats">
-                <span className="stat-chip" title="Počet tajných kariet v ruke">
+                <span className="stat-chip" title={t.game.oppHandTitle}>
                   🃏 <strong>{opp.handCount}</strong>
                 </span>
-                <span className="stat-chip" title="Súčet vyložených kariet na stole">
-                  Stôl: <strong>{sumPoints(opp.table)} b.</strong>
+                <span className="stat-chip" title={t.game.oppTableTitle}>
+                  {t.game.tableLabel} <strong>{sumPoints(opp.table)} {t.common.pointsShort}</strong>
                 </span>
-                {peeked && <span className="activity-tag">👁 Nakukol</span>}
-                {usedKey && <span className="activity-tag">🔑 Kľúč</span>}
+                {peeked && <span className="activity-tag">{t.game.peekedTag}</span>}
+                {usedKey && <span className="activity-tag">{t.game.keyTag}</span>}
                 {spied && spied.round === view.round && (
-                  <span className="activity-tag tag-spy" title="Máš snímku ruky v zápisníku">
-                    🔍 Špeh.
+                  <span className="activity-tag tag-spy" title={t.game.spiedTitle}>
+                    {t.game.spiedTag}
                   </span>
                 )}
               </div>
@@ -1201,12 +1198,12 @@ export const GameScreen: React.FC<GameScreenProps> = ({
               {validTarget && (
                 <div className="target-cta">
                   {(dragState?.card.kind === 'steal' ? 'targetSteal' : dragState?.card.kind === 'spy' ? 'targetSpy' : mode.kind) === 'targetBoot'
-                    ? 'VYKOPNÚŤ VON'
+                    ? t.game.targetBoot
                     : (dragState?.card.kind === 'steal' ? 'targetSteal' : dragState?.card.kind === 'spy' ? 'targetSpy' : mode.kind) === 'targetSteal'
-                      ? 'VYMENIŤ KARTU'
+                      ? t.game.targetSteal
                       : mode.kind === 'targetAxeBarricade'
-                        ? '🪓 ROZBIŤ BARIKÁDU'
-                        : 'POZRIEŤ RUKU'}
+                        ? t.game.targetAxeBarricade
+                        : t.game.targetSpy}
                 </div>
               )}
             </div>
@@ -1230,8 +1227,8 @@ export const GameScreen: React.FC<GameScreenProps> = ({
               onClick={() => dispatch({ type: 'DRAW_DECK' })}
               title={
                 isDrawing
-                  ? 'Potiahnuť 1 kartu z balíčka'
-                  : 'Ťahací balíček'
+                  ? t.game.deckDrawTitle
+                  : t.game.deckTitle
               }
             >
               <div className="deck-stack">
@@ -1239,16 +1236,16 @@ export const GameScreen: React.FC<GameScreenProps> = ({
                 <span className="deck-count">{view.deckCount}</span>
               </div>
               <div className="deck-label">
-                <strong>Balíček</strong>
+                <strong>{t.game.deckLabel}</strong>
                 {isDrawing && view.deckCount > 0 ? (
-                  <span className="deck-cta-text">Potiahnuť</span>
+                  <span className="deck-cta-text">{t.game.deckDrawCta}</span>
                 ) : view.deckCount === 0 ? (
-                  <span className="muted">Posledný ťah!</span>
+                  <span className="muted">{t.game.deckLastTurn}</span>
                 ) : null}
               </div>
             </button>
 
-            <div className="discard-box" title="Odhadzovací balíček" aria-label="Odhadzovací balíček">
+            <div className="discard-box" title={t.game.discardTitle} aria-label={t.game.discardTitle}>
               <div className="discard-preview">
                 {view.discardTop ? (
                   <CardView card={view.discardTop} compact disabled />
@@ -1261,12 +1258,12 @@ export const GameScreen: React.FC<GameScreenProps> = ({
 
           <div className={`market-section ${isDrawing ? 'market-ready' : ''}`}>
             <div className="market-head">
-              <span className="market-title">OTVORENÁ PONUKA ({view.market.length})</span>
-              {isDrawing && <span className="market-cta">Vyber 1</span>}
+              <span className="market-title">{t.game.marketTitle(view.market.length)}</span>
+              {isDrawing && <span className="market-cta">{t.game.marketCta}</span>}
             </div>
             <div className="market-cards">
               {view.market.length === 0 ? (
-                <div className="zone-empty">Ponuka je prázdna</div>
+                <div className="zone-empty">{t.game.marketEmpty}</div>
               ) : (
                 view.market.map((card) => (
                   <CardView
@@ -1274,7 +1271,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
                     card={card}
                     highlight={isDrawing}
                     disabled={!isDrawing}
-                    badge={isDrawing ? 'VZIAŤ' : undefined}
+                    badge={isDrawing ? t.game.takeBadge : undefined}
                     onClick={() => dispatch({ type: 'DRAW_MARKET', cardId: card.id })}
                   />
                 ))
@@ -1293,17 +1290,20 @@ export const GameScreen: React.FC<GameScreenProps> = ({
           } ${dragState?.hoverTarget?.kind === 'window' ? 'window-drop-hover' : ''}`}
         >
           <div className="center-mobile-hud">
-            <span className="night-pill">NOC {view.round}</span>
+            <span className="night-pill">{t.game.night(view.round)}</span>
             <span
               className={`center-door-pill door-pill-${view.knowledge.door}`}
-              title={`Dvere: ${doorShortLabel}`}
+              title={t.game.doorTooltip(doorFullLabel)}
             >
               <DoorIcon state={view.knowledge.door} size={15} />
               <span>{doorShortLabel}</span>
             </span>
             <span className={`turn-pill ${isMyTurn ? 'turn-pill-mine' : ''}`}>{turnBadgeText}</span>
             {multiplayer && (
-              <span className="online-pill" title={`Online miestnosť ${multiplayer.roomCode}`}>
+              <span
+                className="online-pill"
+                title={t.game.onlineRoomTitle(multiplayer.roomCode, multiplayer.role === 'host')}
+              >
                 🌐 {multiplayer.roomCode}
               </span>
             )}
@@ -1313,12 +1313,12 @@ export const GameScreen: React.FC<GameScreenProps> = ({
             tabIndex={canSneakPeek || blindPeek?.phase === 'open' || mode.kind === 'confirmRotation' ? 0 : -1}
             aria-label={
               mode.kind === 'confirmRotation'
-                ? 'Zahrať Rotation – zamiešať balíček Okna'
+                ? t.game.windowAriaRotation
                 : blindPeek?.phase === 'open'
-                  ? 'Zatiahnuť roletu späť nadol'
+                  ? t.game.windowAriaClose
                   : canSneakPeek
-                    ? 'Sneak Peek (−1 Sanity)'
-                    : 'Okno s roletou'
+                    ? t.game.windowAriaSneak
+                    : t.game.windowAriaIdle
             }
             className={`window-frame ${
               (canSneakPeek && !blindPeek) || mode.kind === 'confirmRotation'
@@ -1345,7 +1345,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
                 }`}
               >
                 {blindPeek.card === 'monster' ? (
-                  <MonsterArt className="window-outside-svg" />
+                  <MonsterArt className="window-outside-svg" alt={t.game.monsterAlt} />
                 ) : (
                   <EmptyStreetArt className="window-outside-svg" />
                 )}
@@ -1355,7 +1355,11 @@ export const GameScreen: React.FC<GameScreenProps> = ({
                       blindPeek.card === 'monster' ? 'reveal-danger' : 'reveal-safe'
                     }`}
                   >
-                    <span>{blindPeek.card === 'monster' ? 'PRÍŠERA!' : 'PRÁZDNA ULICA'}</span>
+                    <span>
+                      {blindPeek.card === 'monster'
+                        ? t.game.windowMonsterBanner
+                        : t.game.windowEmptyBanner}
+                    </span>
                   </div>
                 )}
               </div>
@@ -1369,7 +1373,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
                   : ''
               } ${blindTwitch ? 'blind-twitch' : ''}`}
             >
-              <img src={ASSETS.window} alt="Okno s roletou" className="window-img" />
+              <img src={ASSETS.window} alt={t.game.windowBlindAlt} className="window-img" />
               <div className="rain-layer" />
               <div className="blind-bottom-bar" />
               <div className={`blind-cord-wrap ${canSneakPeek && !blindPeek ? 'cord-ready' : ''}`}>
@@ -1393,10 +1397,8 @@ export const GameScreen: React.FC<GameScreenProps> = ({
           <div className="window-sill">
             <span className="sill-info">
               <span className="sill-deck-hint">
-                <MonsterThumb size={16} />
-                <span>
-                  Okno: {view.windowMonsters} Príšery / {view.windowEmpty} Prázdno
-                </span>
+                <MonsterThumb size={16} alt={t.game.monsterThumbAlt} />
+                <span>{t.game.sillDeckHint(view.windowMonsters, view.windowEmpty)}</span>
               </span>
             </span>
             {view.knowledge.window && (
@@ -1405,11 +1407,13 @@ export const GameScreen: React.FC<GameScreenProps> = ({
                   view.knowledge.window.card === 'monster' ? 'sill-monster' : 'sill-empty'
                 } ${view.knowledge.window.stale ? 'sill-stale' : ''}`}
               >
-                {view.knowledge.window.card === 'monster' && <MonsterThumb size={17} />}
+                {view.knowledge.window.card === 'monster' && (
+                  <MonsterThumb size={17} alt={t.game.monsterThumbAlt} />
+                )}
                 <span>
                   {view.knowledge.window.stale
-                    ? `Zastarané: ${WINDOW_NAME[view.knowledge.window.card]}`
-                    : `👁 Videl si: ${WINDOW_NAME[view.knowledge.window.card]}`}
+                    ? t.game.sillStale(t.window[view.knowledge.window.card])
+                    : t.game.sillSeen(t.window[view.knowledge.window.card])}
                 </span>
               </span>
             )}
@@ -1420,16 +1424,15 @@ export const GameScreen: React.FC<GameScreenProps> = ({
       {/* Spoločná ponuka predmetov priamo na hernej ploche */}
       <section className="table-items-shelf comic-box">
         <div className="shelf-head">
-          <span className="shelf-title">
-            VOĽNÉ PREDMETY ({view.availableItems.length}/5)
-          </span>
+          <span className="shelf-title">{t.game.itemsShelfTitle(view.availableItems.length)}</span>
         </div>
 
         {view.availableItems.length === 0 ? (
-          <div className="shelf-empty">Žiadne voľné predmety</div>
+          <div className="shelf-empty">{t.game.itemsShelfEmpty}</div>
         ) : (
           <div className="shelf-cards">
             {view.availableItems.map((itemType) => {
+              const info = t.items[itemType];
               const canCraftThisNow = mode.kind === 'craft' && craftRecipes.includes(itemType);
               const playerHasCards =
                 isMyTurn &&
@@ -1447,22 +1450,22 @@ export const GameScreen: React.FC<GameScreenProps> = ({
                     canCraftThisNow ? 'board-item-ready' : playerHasCards ? 'board-item-available' : ''
                   } ${!clickable ? 'board-item-readonly' : ''}`}
                   onClick={() => handleBoardItemClick(itemType)}
-                  title={`${ITEM_NAME[itemType]} (${ITEM_RECIPE[itemType]}) – ${ITEM_DESC[itemType]}`}
+                  title={`${info.name} (${info.recipe}) – ${info.desc}`}
                 >
                   <div className="board-item-art">
                     <ItemIcon type={itemType} className="board-item-icon" />
                     <span className="board-item-kind">
-                      {ITEM_ACTIVE[itemType] ? 'AKTÍVNY' : 'PASÍVNY'}
+                      {ITEM_ACTIVE[itemType] ? t.itemTags.active : t.itemTags.passive}
                     </span>
                   </div>
                   <div className="board-item-body">
-                    <div className="board-item-name">{ITEM_NAME[itemType]}</div>
-                    <div className="board-item-recipe">{ITEM_RECIPE[itemType]}</div>
+                    <div className="board-item-name">{info.name}</div>
+                    <div className="board-item-recipe">{info.recipe}</div>
                     {canCraftThisNow && (
-                      <div className="board-item-cta">ZLOŽIŤ A VZIAŤ</div>
+                      <div className="board-item-cta">{t.game.itemCraftNow}</div>
                     )}
                     {!canCraftThisNow && playerHasCards && mode.kind !== 'craft' && (
-                      <div className="board-item-hint">Máš karty!</div>
+                      <div className="board-item-hint">{t.game.itemHasCards}</div>
                     )}
                   </div>
                 </button>
@@ -1496,11 +1499,9 @@ export const GameScreen: React.FC<GameScreenProps> = ({
         >
           {multiplayer?.hostDisconnected && (
             <div className="context-row">
-              <span className="txt-danger">
-                ⚠ Hostiteľ stratil pripojenie alebo ukončil miestnosť.
-              </span>
+              <span className="txt-danger">{t.game.hostDisconnected}</span>
               <button type="button" className="btn btn-danger btn-sm" onClick={onMenu}>
-                Opustiť miestnosť
+                {t.game.leaveRoom}
               </button>
             </div>
           )}
@@ -1509,16 +1510,14 @@ export const GameScreen: React.FC<GameScreenProps> = ({
             multiplayer?.role === 'host' &&
             activePlayerOffline && (
               <div className="context-row">
-                <span className="txt-danger">
-                  ⚠ Hráč <strong>{currentActorName}</strong> je momentálne offline.
-                </span>
+                <span className="txt-danger">{t.game.playerOffline(currentActorName)}</span>
                 {multiplayer.onAiTakeover && (
                   <button
                     type="button"
                     className="btn btn-primary btn-sm"
                     onClick={multiplayer.onAiTakeover}
                   >
-                    🤖 Odohrať krok za {currentActorName} (AI)
+                    {t.game.aiTakeoverBtn(currentActorName)}
                   </button>
                 )}
               </div>
@@ -1528,27 +1527,21 @@ export const GameScreen: React.FC<GameScreenProps> = ({
 
           {!errorToast && isDrawing && (
             <span>
-              <strong>Dobratie:</strong> vyber 1 kartu z ponuky alebo balíčka
+              <strong>{t.game.turnYoursDraw}:</strong> {t.game.drawBanner}
             </span>
           )}
 
-          {!me.alive && (
-            <span>
-              ☠ Bol si vyradený. Sleduješ zvyšok partie, kým nezostane posledný preživší...
-            </span>
-          )}
+          {!me.alive && <span>{t.game.eliminatedBanner}</span>}
 
           {isDiscarding && (
             <div className="context-row">
               <span className="txt-danger">
-                <strong>Limit ruky ({view.config.handLimit}):</strong> Máš {myHand.length} kariet –
-                vyber <strong>{excessHandCount}</strong>{' '}
-                {excessHandCount === 1
-                  ? 'kartu'
-                  : excessHandCount >= 2 && excessHandCount <= 4
-                    ? 'karty'
-                    : 'kariet'}{' '}
-                na odhadzovací balíček (vybrané: {discardSelectedIds.length}/{excessHandCount}).
+                {t.game.limitBanner(
+                  view.config.handLimit,
+                  myHand.length,
+                  excessHandCount,
+                  discardSelectedIds.length,
+                )}
               </span>
               <div className="btn-group">
                 {discardMinimized && (
@@ -1560,7 +1553,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
                       setDiscardMinimized(false);
                     }}
                   >
-                    🃏 Otvoriť výber ({discardSelectedIds.length}/{excessHandCount})
+                    {t.game.openDiscardPicker(discardSelectedIds.length, excessHandCount)}
                   </button>
                 )}
                 {discardMinimized && discardSelectedIds.length === excessHandCount && (
@@ -1570,7 +1563,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
                     disabled={discardSubmitting}
                     onClick={confirmDiscardExcess}
                   >
-                    ✓ Potvrdiť odhodenie
+                    {t.game.confirmDiscard}
                   </button>
                 )}
                 <button
@@ -1578,9 +1571,9 @@ export const GameScreen: React.FC<GameScreenProps> = ({
                   className="btn btn-secondary btn-sm"
                   disabled={discardSubmitting}
                   onClick={cancelDiscard}
-                  title="Zrušiť odhadzovanie a vrátiť sa k akciám v tomto ťahu"
+                  title={t.game.backToActionsTitle}
                 >
-                  ← Späť na akcie
+                  {t.game.backToActions}
                 </button>
               </div>
             </div>
@@ -1589,7 +1582,8 @@ export const GameScreen: React.FC<GameScreenProps> = ({
           {mode.kind === 'confirmRotation' && (
             <div className="context-row">
               <span>
-                <strong>Rotation:</strong> klikni na okno (zamiešať) alebo na Stôl (+{SPECIAL_POINTS.rotation} b.)
+                <strong>{t.specials.rotation.name}:</strong>{' '}
+                {t.game.rotationBanner(SPECIAL_POINTS.rotation)}
               </span>
               <div className="btn-group">
                 <button
@@ -1597,7 +1591,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
                   className="btn btn-primary btn-sm"
                   onClick={() => dispatch({ type: 'PLAY_ROTATION', cardId: mode.cardId })}
                 >
-                  Zahrať efekt
+                  {t.game.playEffect}
                 </button>
                 <button
                   type="button"
@@ -1607,7 +1601,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
                     setMode({ kind: 'none' });
                   }}
                 >
-                  Zrušiť
+                  {t.common.cancel}
                 </button>
               </div>
             </div>
@@ -1621,19 +1615,23 @@ export const GameScreen: React.FC<GameScreenProps> = ({
               <span>
                 {mode.kind === 'targetBoot'
                   ? view.knowledge.door === 'locked'
-                    ? '⚠ Pozor: Dvere sú ZAMKNUTÉ – vykopnutie zlyhá a Topánka sa zničí! (Najprv ich musí niekto odomknúť Kľúčom.)'
-                    : 'Vyber súpera hore, ktorého chceš vykopnúť von Topánkou!'
+                    ? t.game.bootLockedWarn
+                    : t.game.bootPickTarget
                   : mode.kind === 'targetAxeBarricade'
-                    ? '🪓 Sekera – Rozbiť Barikádu: klikni na súpera hore s Barikádou a znič ju do konca noci!'
+                    ? t.game.axeBreakPickTarget
                     : mode.kind === 'targetSteal'
                       ? mode.targetId !== undefined
-                        ? `Steal Blind (2/2): vyber 1 kartu z ruky pre ${view.players[mode.targetId]?.name ?? 'súpera'}`
+                        ? t.game.stealStep2(
+                            view.players[mode.targetId]
+                              ? formatRole(view.players[mode.targetId].portrait)
+                              : t.common.opponentFallback,
+                          )
                         : !hasOtherHandCard
-                          ? `Steal Blind: nemáš inú kartu na výmenu – vylož na Stôl (+${SPECIAL_POINTS.steal} b.)`
+                          ? t.game.stealNoOtherCard(SPECIAL_POINTS.steal)
                           : opponents.some((o) => o.alive && o.handCount > 0)
-                            ? `Steal Blind (1/2): vyber súpera na výmenu alebo Stôl (+${SPECIAL_POINTS.steal} b.)`
-                            : `Steal Blind: žiadny súper nemá karty – vylož na Stôl (+${SPECIAL_POINTS.steal} b.)`
-                      : `Spy: vyber súpera alebo klikni na Stôl (+${SPECIAL_POINTS.spy} b.)`}
+                            ? t.game.stealStep1(SPECIAL_POINTS.steal)
+                            : t.game.stealNoOppCards(SPECIAL_POINTS.steal)
+                      : t.game.spyBanner(SPECIAL_POINTS.spy)}
               </span>
               <div className="btn-group">
                 {mode.kind === 'targetSteal' && mode.targetId !== undefined && (
@@ -1645,7 +1643,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
                       setMode({ kind: 'targetSteal', cardId: mode.cardId });
                     }}
                   >
-                    ← Späť
+                    {t.common.back}
                   </button>
                 )}
                 {mode.kind === 'targetAxeBarricade' && (
@@ -1657,7 +1655,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
                       setMode({ kind: 'axeChoice', itemId: mode.itemId });
                     }}
                   >
-                    ← Späť na výber
+                    {t.game.backToChoice}
                   </button>
                 )}
                 <button
@@ -1668,7 +1666,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
                     setMode({ kind: 'none' });
                   }}
                 >
-                  Zrušiť
+                  {t.common.cancel}
                 </button>
               </div>
             </div>
@@ -1677,27 +1675,32 @@ export const GameScreen: React.FC<GameScreenProps> = ({
           {mode.kind === 'craft' && (
             <div className="context-row craft-bar">
               <div>
-                <strong>Výroba ({mode.selectedIds.length}/4):</strong>
+                <strong>{t.game.craftTitle(mode.selectedIds.length)}</strong>
               </div>
               <div className="btn-group">
-                {craftRecipes.map((rec) => (
-                  <button
-                    key={rec}
-                    type="button"
-                    className="btn btn-safe btn-sm"
-                    title={ITEM_DESC[rec]}
-                    onClick={() =>
-                      dispatch({ type: 'CRAFT', cardIds: mode.selectedIds, item: rec })
-                    }
-                  >
-                    Zložiť: {ITEM_NAME[rec]} ({ITEM_RECIPE[rec]})
-                  </button>
-                ))}
+                {craftRecipes.map((rec) => {
+                  const info = t.items[rec];
+                  return (
+                    <button
+                      key={rec}
+                      type="button"
+                      className="btn btn-safe btn-sm"
+                      title={info.desc}
+                      onClick={() =>
+                        dispatch({ type: 'CRAFT', cardIds: mode.selectedIds, item: rec })
+                      }
+                    >
+                      {t.game.craftBtn(info.name, info.recipe)}
+                    </button>
+                  );
+                })}
                 {mode.selectedIds.length === 4 && craftRecipes.length === 0 && (
                   <span className="txt-danger">
                     {takenMatchingRecipes.length > 0
-                      ? `${takenMatchingRecipes.map((r) => ITEM_NAME[r]).join(' / ')} už túto noc niekto vzal z plochy.`
-                      : 'Neplatná štvorica kariet.'}
+                      ? t.game.craftAlreadyTaken(
+                          takenMatchingRecipes.map((r) => t.items[r].name).join(' / '),
+                        )
+                      : t.game.craftInvalid}
                   </span>
                 )}
                 <button
@@ -1708,7 +1711,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
                     setMode({ kind: 'none' });
                   }}
                 >
-                  Zavrieť
+                  {t.common.close}
                 </button>
               </div>
             </div>
@@ -1722,22 +1725,22 @@ export const GameScreen: React.FC<GameScreenProps> = ({
           <div className="hud-identity">
             <PortraitIcon id={me.portrait} alive={me.alive} size={34} />
             <div>
-              <div className="hud-name">{me.name}</div>
-              <div className="candles-row" title={`Tvoja Sanity: ${me.sanity} / 7`}>
+              <div className="hud-name">{myDisplayName}</div>
+              <div className="candles-row" title={t.game.mySanityTitle(me.sanity, view.config.maxSanity)}>
                 {Array.from({ length: view.config.maxSanity }).map((_, i) => (
                   <CandleIcon key={i} lit={i < me.sanity} size={13} />
                 ))}
-                <span className="sanity-num">{me.sanity} / 7</span>
+                <span className="sanity-num">{me.sanity} / {view.config.maxSanity}</span>
               </div>
             </div>
           </div>
 
           <div className="hud-meters">
-            <div className="meter-chip" title="Tvoje body vyložené na stole (iba tie sa rátajú na konci noci)">
-              Body: <strong>{myScore}</strong>
+            <div className="meter-chip" title={t.game.hudScoreTitle}>
+              {t.game.hudScore} <strong>{myScore}</strong>
             </div>
             <div className="meter-chip">
-              Akcie:{' '}
+              {t.game.hudActions}{' '}
               <strong>
                 {view.turnState.cardActions}/{view.config.cardActionsPerTurn}
               </strong>
@@ -1746,11 +1749,11 @@ export const GameScreen: React.FC<GameScreenProps> = ({
               className={`meter-chip ${myHand.length > view.config.handLimit ? 'meter-warn' : ''}`}
               title={
                 excessHandCount > 0
-                  ? `Počas ťahu môžeš držať nad limit – pri ukončení ťahu odhodíš ${excessHandCount}`
-                  : `Limit ruky na konci ťahu je ${view.config.handLimit} kariet`
+                  ? t.game.hudHandTitleOver(excessHandCount)
+                  : t.game.hudHandTitleOk(view.config.handLimit)
               }
             >
-              Ruka: <strong>{myHand.length}/{view.config.handLimit}</strong>
+              {t.game.hudHand} <strong>{myHand.length}/{view.config.handLimit}</strong>
             </div>
           </div>
 
@@ -1762,9 +1765,9 @@ export const GameScreen: React.FC<GameScreenProps> = ({
                   className="btn btn-secondary hud-discard-cancel"
                   disabled={discardSubmitting}
                   onClick={cancelDiscard}
-                  title="Zrušiť odhadzovanie a vrátiť sa k akciám v tomto ťahu"
+                  title={t.game.discardBtnBackTitle}
                 >
-                  ← Späť
+                  {t.common.back}
                 </button>
                 <button
                   type="button"
@@ -1775,8 +1778,8 @@ export const GameScreen: React.FC<GameScreenProps> = ({
                   }
                   title={
                     discardSelectedIds.length === excessHandCount
-                      ? 'Potvrdiť odhodenie vybraných kariet'
-                      : 'Otvorí výber prebytočných kariet na odhodenie'
+                      ? t.game.discardBtnConfirmTitle
+                      : t.game.discardBtnOpenTitle
                   }
                   onClick={() => {
                     if (discardSelectedIds.length === excessHandCount) {
@@ -1788,8 +1791,8 @@ export const GameScreen: React.FC<GameScreenProps> = ({
                   }}
                 >
                   {discardSelectedIds.length === excessHandCount
-                    ? `✓ Odhoď (${discardSelectedIds.length}/${excessHandCount})`
-                    : `Odhoď karty (${discardSelectedIds.length}/${excessHandCount})`}
+                    ? t.game.discardBtnReady(discardSelectedIds.length, excessHandCount)
+                    : t.game.discardBtnOpen(discardSelectedIds.length, excessHandCount)}
                 </button>
               </>
             ) : (
@@ -1799,14 +1802,14 @@ export const GameScreen: React.FC<GameScreenProps> = ({
                 disabled={!isMyTurn || view.phase !== 'main'}
                 title={
                   excessHandCount > 0
-                    ? `Ukončí ťah a otvorí výber ${excessHandCount} kariet na odhodenie do limitu ${view.config.handLimit}`
-                    : 'Ukončí tvoj ťah a posunie hru ďalšiemu hráčovi'
+                    ? t.game.endTurnTitleOver(excessHandCount, view.config.handLimit)
+                    : t.game.endTurnTitleOk
                 }
                 onClick={() => dispatch({ type: 'END_TURN' })}
               >
                 {excessHandCount > 0
-                  ? `Ukončiť (−${excessHandCount})`
-                  : 'Ukončiť ťah →'}
+                  ? t.game.endTurnDiscardBtn(excessHandCount)
+                  : t.game.endTurnBtn}
               </button>
             )}
           </div>
@@ -1842,32 +1845,32 @@ export const GameScreen: React.FC<GameScreenProps> = ({
                 }
               >
                 <div className="mobile-me-stats">
-                  <span className="me-stat-pill" title={`Tvoja Sanity: ${me.sanity}/7`}>
+                  <span className="me-stat-pill" title={t.game.mySanityTitle(me.sanity, view.config.maxSanity)}>
                     🕯 <strong>{me.sanity}</strong>
                   </span>
-                  <span className="me-stat-pill" title="Body na stole">
-                    <strong>{myScore}</strong>b
+                  <span className="me-stat-pill" title={t.game.myTablePointsTitle}>
+                    <strong>{myScore}</strong>{t.common.pointsShort}
                   </span>
-                  <span className="me-stat-pill" title="Kartové akcie">
+                  <span className="me-stat-pill" title={t.game.myActionsTitle}>
                     ⚡<strong>{view.turnState.cardActions}/{view.config.cardActionsPerTurn}</strong>
                   </span>
                   <span
                     className={`me-stat-pill ${myHand.length > view.config.handLimit ? 'me-stat-warn' : ''}`}
-                    title="Karty v ruke / limit"
+                    title={t.game.myHandRatioTitle}
                   >
                     🃏<strong>{myHand.length}/{view.config.handLimit}</strong>
                   </span>
                 </div>
                 <div className="zone-label zone-table-label">
-                  <span className="mobile-me-role" title={`Tvoja rola: ${me.name}`}>
+                  <span className="mobile-me-role" title={t.game.myRoleTitle(myDisplayName)}>
                     <PortraitIcon id={me.portrait} alive={me.alive} size={15} />
-                    <span className="mobile-me-role-name">{me.name}</span>
+                    <span className="mobile-me-role-name">{myDisplayName}</span>
                   </span>
-                  <span>STÔL ({me.table.length})</span>
+                  <span>{t.game.zoneTableLabel(me.table.length)}</span>
                 </div>
                 <div className="cards-strip">
                   {me.table.length === 0 ? (
-                    <div className="zone-empty">{tableDropReady ? 'Vyložiť sem' : '—'}</div>
+                    <div className="zone-empty">{tableDropReady ? t.game.dropHere : '—'}</div>
                   ) : (
                     me.table.map((c) => <CardView key={c.id} card={c} compact disabled />)
                   )}
@@ -1878,7 +1881,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
 
           {/* Tvoja ruka */}
           <div className={`zone-hand ${isPickingStealGive ? 'zone-hand-swap-pick' : ''}`}>
-            <div className="zone-label">RUKA ({myHand.length})</div>
+            <div className="zone-label">{t.game.zoneHandLabel(myHand.length)}</div>
             <div
               ref={handStripRef}
               className={`cards-strip hand-strip ${dragState ? 'hand-strip-dragging' : ''}`}
@@ -1895,7 +1898,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
               }
             >
               {myHand.length === 0 ? (
-                <div className="zone-empty">Prázdna ruka</div>
+                <div className="zone-empty">{t.game.emptyHand}</div>
               ) : (
                 myHand.map((c) => {
                   const selected =
@@ -1926,9 +1929,9 @@ export const GameScreen: React.FC<GameScreenProps> = ({
 
                   const cardBadge =
                     isPickingStealGive && c.id === mode.cardId
-                      ? 'STEAL'
+                      ? t.game.stealBadge
                       : isDiscarding && discardSelectedIds.includes(c.id)
-                        ? 'ODHODIŤ'
+                        ? t.game.discardBadge
                         : undefined;
 
                   return (
@@ -1955,7 +1958,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
 
           {/* Tvoje predmety */}
           <div className="zone-items">
-            <div className="zone-label">PREDMETY ({me.items.length})</div>
+            <div className="zone-label">{t.game.zoneItemsLabel(me.items.length)}</div>
             <div className="items-strip">
               {me.items.length === 0 ? (
                 <div className="zone-empty">—</div>
@@ -1998,12 +2001,12 @@ export const GameScreen: React.FC<GameScreenProps> = ({
           onClick={() => setShowGameMenu(false)}
           role="dialog"
           aria-modal="true"
-          aria-label="Menu hry"
+          aria-label={t.game.gameMenuTitle}
         >
           <div className="modal-box comic-box game-menu-modal" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header game-menu-header">
               <div className="game-menu-title-group">
-                <h2>MENU HRY</h2>
+                <h2>{t.game.gameMenuTitle}</h2>
                 <span className="game-menu-ver">v{APP_VERSION}</span>
               </div>
               <button
@@ -2013,7 +2016,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
                   sound.playClick();
                   setShowGameMenu(false);
                 }}
-                aria-label="Zavrieť menu"
+                aria-label={t.game.gameMenuCloseAria}
               >
                 ✕
               </button>
@@ -2029,7 +2032,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
                     onToggleMute();
                   }}
                 >
-                  {settings.muted ? '🔇 Zvuk: Stíšené' : '🔊 Zvuk: Zapnutý'}
+                  {settings.muted ? t.game.soundMuted : t.game.soundOn}
                 </button>
                 <button
                   type="button"
@@ -2040,11 +2043,11 @@ export const GameScreen: React.FC<GameScreenProps> = ({
                     onToggleMusic();
                   }}
                 >
-                  {settings.musicEnabled ? '🎵 Hudba: Zapnutá' : '🎶 Hudba: Vypnutá'}
+                  {settings.musicEnabled ? t.game.musicEnabledLabel : t.game.musicDisabledLabel}
                 </button>
               </div>
               <label className="game-menu-slider">
-                <span>Hudba a dážď: {Math.round(settings.ambientVolume * 100)} %</span>
+                <span>{t.game.musicVolumeLabel(Math.round(settings.ambientVolume * 100))}</span>
                 <input
                   type="range"
                   min={0}
@@ -2071,7 +2074,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
                   setShowNotebook(true);
                 }}
               >
-                📓 Detektívny zápisník
+                {t.game.notebookBtn}
               </button>
               <button
                 type="button"
@@ -2082,7 +2085,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
                   setShowLogModal(true);
                 }}
               >
-                📜 Záznam noci
+                {t.game.logBtn}
               </button>
               <button
                 type="button"
@@ -2093,7 +2096,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
                   onOpenTutorial();
                 }}
               >
-                🎓 Tutoriál
+                {t.game.tutorialBtn}
               </button>
               <button
                 type="button"
@@ -2104,7 +2107,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
                   onOpenRules();
                 }}
               >
-                ? Pravidlá hry
+                {t.game.rulesBtn}
               </button>
               <button
                 type="button"
@@ -2115,7 +2118,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
                   onOpenSettings();
                 }}
               >
-                ⚙ Nastavenia
+                {t.game.settingsBtn}
               </button>
               {fullscreenSupported && onToggleFullscreen && (
                 <button
@@ -2127,7 +2130,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
                     onToggleFullscreen();
                   }}
                 >
-                  {isFullscreen ? '🗗 Okno (Fullscreen vyp.)' : '⛶ Celá obrazovka'}
+                  {isFullscreen ? t.game.fullscreenBtnOn : t.game.fullscreenBtnOff}
                 </button>
               )}
             </div>
@@ -2142,7 +2145,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
                   onMenu();
                 }}
               >
-                🚪 {multiplayer ? 'Opustiť miestnosť' : 'Odísť do hlavného menu'}
+                🚪 {multiplayer ? t.game.leaveGameOnline : t.game.leaveGameLocal}
               </button>
             </div>
           </div>
@@ -2220,15 +2223,15 @@ export const GameScreen: React.FC<GameScreenProps> = ({
         <div className="modal-backdrop" onClick={() => setSpyPopup(null)}>
           <div className="modal-box comic-box" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
-              <h2>🔍 TAJNÁ RUKA: {spyPopup.targetName}</h2>
+              <h2>{t.game.spyModalTitle(spyPopup.targetName)}</h2>
               <button type="button" className="btn btn-ghost" onClick={() => setSpyPopup(null)}>
                 ✕
               </button>
             </div>
-            <p className="muted">Snímka bola uložená do tvojho Detektívneho zápisníka.</p>
+            <p className="muted">{t.game.spyModalNote}</p>
             <div className="cards-strip" style={{ justifyContent: 'center', padding: '14px 0' }}>
               {spyPopup.cards.length === 0 ? (
-                <span className="muted">Súper má prázdnu ruku.</span>
+                <span className="muted">{t.game.spyModalEmpty}</span>
               ) : (
                 spyPopup.cards.map((c) => <CardView key={c.id} card={c} disabled />)
               )}
@@ -2239,7 +2242,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
               style={{ width: '100%' }}
               onClick={() => setSpyPopup(null)}
             >
-              Zapamätať si
+              {t.game.spyModalConfirm}
             </button>
           </div>
         </div>
@@ -2256,15 +2259,19 @@ export const GameScreen: React.FC<GameScreenProps> = ({
           continueLabel={
             multiplayer && view.phase === 'roundEnd'
               ? mpIAmReady
-                ? `✓ Čakám na ostatných (${mpReadyCount}/${Math.max(1, mpOnlineHumans.length)})...`
-                : `Pripravený na Noc ${view.roundResult.round + 1} (${mpReadyCount}/${Math.max(1, mpOnlineHumans.length)})`
+                ? t.game.mpWaiting(mpReadyCount, Math.max(1, mpOnlineHumans.length))
+                : t.game.mpReadyBtn(
+                    view.roundResult.round + 1,
+                    mpReadyCount,
+                    Math.max(1, mpOnlineHumans.length),
+                  )
               : undefined
           }
           continueDisabled={Boolean(multiplayer && view.phase === 'roundEnd' && mpIAmReady)}
           secondaryAction={
             multiplayer && multiplayer.role === 'host' && view.phase === 'roundEnd'
               ? {
-                  label: `Spustiť Noc ${view.roundResult.round + 1} hneď`,
+                  label: t.game.mpForceStart(view.roundResult.round + 1),
                   onClick: () => multiplayer.onRoundReady(view.roundResult!.round, true),
                 }
               : undefined
@@ -2288,8 +2295,8 @@ export const GameScreen: React.FC<GameScreenProps> = ({
           players={view.players}
           rounds={view.round}
           canPlayAgain={!multiplayer || multiplayer.role === 'host'}
-          playAgainLabel={multiplayer ? 'Hrať znova (všetci)' : 'Hrať znova'}
-          menuLabel={multiplayer ? 'Opustiť miestnosť' : 'Hlavné menu'}
+          playAgainLabel={t.gameOver.playAgain}
+          menuLabel={multiplayer ? t.game.leaveGameOnline : t.gameOver.mainMenu}
           onPlayAgain={onPlayAgain}
           onBackToLobby={
             multiplayer?.role === 'host' ? multiplayer.onReturnToLobby : undefined

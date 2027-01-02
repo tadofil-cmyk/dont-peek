@@ -262,22 +262,26 @@ export const ItemIcon: React.FC<{
   }
 };
 
-export const MonsterArt: React.FC<{ className?: string }> = ({ className }) => (
+export const MonsterArt: React.FC<{ className?: string; alt?: string }> = ({
+  className,
+  alt = 'Monster behind the window',
+}) => (
   <img
     src={monsterImg}
-    alt="Príšera za oknom"
+    alt={alt}
     className={className ? `monster-photo ${className}` : 'monster-photo'}
     draggable={false}
   />
 );
 
-export const MonsterThumb: React.FC<{ size?: number; className?: string }> = ({
+export const MonsterThumb: React.FC<{ size?: number; className?: string; alt?: string }> = ({
   size = 22,
   className,
+  alt = 'Monster',
 }) => (
   <img
     src={monsterImg}
-    alt="Príšera"
+    alt={alt}
     width={size}
     height={size}
     className={className ? `monster-thumb ${className}` : 'monster-thumb'}

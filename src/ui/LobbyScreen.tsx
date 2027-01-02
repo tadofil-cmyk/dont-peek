@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { sound } from '../audio/sound';
+import { useLanguage } from '../i18n';
 import {
   buildRoomShareUrl,
   isValidRoomCode,
@@ -44,6 +45,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   onStartGame,
   onBackToMenu,
 }) => {
+  const { t, translateErr } = useLanguage();
   const [codeInput, setCodeInput] = useState<string>(() => normalizeRoomCode(initialRoomCode));
   const [copyFeedback, setCopyFeedback] = useState<string | null>(null);
   const [startError, setStartError] = useState<string | null>(null);
@@ -73,8 +75,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
       await navigator.clipboard.writeText(text);
       flashCopy(label);
     } catch {
-      // Fallback pre staršie mobilné prehliadače bez clipboard API
-      window.prompt('Skopíruj tento text:', text);
+      window.prompt(t.lobby.promptCopy, text);
     }
   }
 
@@ -85,16 +86,16 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
     if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
       try {
         await navigator.share({
-          title: "Don't Peek – Pozvánka do hry",
-          text: `Pripoj sa do mojej miestnosti v Don't Peek! Kód: ${session.roomCode}`,
+          title: t.lobby.shareTitle,
+          text: t.lobby.shareText(session.roomCode),
           url,
         });
         return;
       } catch {
-        // Ak používateľ zdieľanie zrušil, skúsime skopírovať link
+        // Fallback to copying link
       }
     }
-    await copyText(url, 'Pozvánka (link) skopírovaná!');
+    await copyText(url, t.lobby.linkCopied);
   }
 
   function handleSaveConfig(e: React.FormEvent) {
@@ -143,19 +144,19 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
         type="button"
         className={`btn btn-sm mute-floating ${muted ? 'btn-danger' : 'btn-secondary'}`}
         onClick={onToggleMute}
-        title={muted ? 'Zapnúť zvuk a hudbu' : 'Stíšiť zvuk (Mute)'}
+        title={muted ? t.menu.unmuteTitle : t.menu.muteTitle}
       >
-        {muted ? '🔇 Stíšené' : '🔊 Zvuk'}
+        {muted ? `🔇 ${t.menu.muted}` : `🔊 ${t.menu.sound}`}
       </button>
 
       <div className="setup-panel lobby-panel comic-box">
         <div className="modal-header">
           <h2>
             {inRoom
-              ? `MIESTNOSŤ ${session.roomCode}`
+              ? t.lobby.roomTitle(session.roomCode ?? '')
               : entryMode === 'create'
-                ? 'VYTVORIŤ MIESTNOSŤ'
-                : 'PRIPOJIŤ SA KÓDOM'}
+                ? t.lobby.createTitle
+                : t.lobby.joinTitle}
           </h2>
           <button
             type="button"
@@ -169,7 +170,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
               }
             }}
           >
-            {inRoom ? '✕ Opustiť' : '← Menu'}
+            {inRoom ? t.lobby.leave : t.lobby.menu}
           </button>
         </div>
 
@@ -178,7 +179,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
           <div className="supabase-config-box">
             <div className="supabase-config-head">
               <strong>
-                {configured ? '⚙ Supabase pripojenie' : '⚠ Chýba Supabase konfigurácia'}
+                {configured ? t.lobby.supabaseTitle : t.lobby.supabaseMissing}
               </strong>
               {configured && (
                 <button
@@ -186,35 +187,33 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                   className="btn btn-ghost btn-sm"
                   onClick={() => setShowConfigForm(false)}
                 >
-                  Skryť
+                  {t.lobby.hide}
                 </button>
               )}
             </div>
             {!configured && (
               <p className="muted" style={{ margin: '4px 0 10px' }}>
-                Online multiplayer beží cez Supabase Realtime (Broadcast + Presence). Nastav{' '}
-                <code>VITE_SUPABASE_URL</code> a <code>VITE_SUPABASE_ANON_KEY</code> v prostredí,
-                alebo ich vlož priamo nižšie (uložia sa len do tohto prehliadača):
+                {t.lobby.supabaseHelp}
               </p>
             )}
             <form onSubmit={handleSaveConfig} className="supabase-config-form">
               <input
                 type="url"
-                placeholder="https://tvoj-projekt.supabase.co"
+                placeholder={t.lobby.supabaseUrlPlaceholder}
                 value={urlInput}
                 onChange={(e) => setUrlInput(e.target.value)}
                 required
               />
               <input
                 type="text"
-                placeholder="Supabase Anon (public) Key"
+                placeholder={t.lobby.supabaseKeyPlaceholder}
                 value={keyInput}
                 onChange={(e) => setKeyInput(e.target.value)}
                 required
               />
               <div className="btn-group">
                 <button type="submit" className="btn btn-safe btn-sm">
-                  Uložiť kľúče
+                  {t.lobby.saveKeys}
                 </button>
                 {supaConfig.source === 'localStorage' && (
                   <button
@@ -222,7 +221,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                     className="btn btn-danger btn-sm"
                     onClick={handleClearConfig}
                   >
-                    Zmazať lokálne kľúče
+                    {t.lobby.clearKeys}
                   </button>
                 )}
               </div>
@@ -242,7 +241,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                   onSwitchMode('create');
                 }}
               >
-                🏠 Vytvoriť miestnosť
+                {t.lobby.createTab}
               </button>
               <button
                 type="button"
@@ -252,13 +251,13 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                   onSwitchMode('join');
                 }}
               >
-                🔑 Pripojiť sa kódom
+                {t.lobby.joinTab}
               </button>
             </div>
 
             {entryMode === 'join' && (
               <label className="setup-field">
-                <span>4-znakový kód miestnosti</span>
+                <span>{t.lobby.codeLabel}</span>
                 <input
                   type="text"
                   className="room-code-input"
@@ -275,7 +274,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
             )}
 
             <p className="muted setup-anon-note">
-              Všetci hráči vstupujú anonymne — postavy sa náhodne pridelia až pri štarte hry.
+              {t.lobby.anonNote}
             </p>
 
             <button
@@ -287,7 +286,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                 (entryMode === 'join' && !isValidRoomCode(codeInput))
               }
             >
-              {entryMode === 'create' ? 'Vytvoriť online miestnosť' : 'Pripojiť sa do domu'}
+              {entryMode === 'create' ? t.lobby.createBtn : t.lobby.joinBtn}
             </button>
 
             {configured && supaConfig.source === 'localStorage' && !showConfigForm && (
@@ -297,7 +296,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                   className="btn btn-ghost btn-sm"
                   onClick={() => setShowConfigForm(true)}
                 >
-                  ⚙ Upraviť Supabase kľúče
+                  {t.lobby.editKeys}
                 </button>
               </div>
             )}
@@ -310,11 +309,11 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
             <div className="lobby-spinner" />
             <p>
               {isHost
-                ? `Vytváram miestnosť ${session.roomCode} cez Supabase Realtime...`
-                : `Pripájam sa do miestnosti ${session.roomCode}...`}
+                ? t.lobby.creatingRoom(session.roomCode ?? '')
+                : t.lobby.joiningRoom(session.roomCode ?? '')}
             </p>
             <button type="button" className="btn btn-secondary" onClick={() => void onLeaveRoom()}>
-              Zrušiť
+              {t.common.cancel}
             </button>
           </div>
         )}
@@ -322,11 +321,11 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
         {inRoom && session.connectionStatus === 'error' && (
           <div className="lobby-status-box">
             <p className="txt-danger" style={{ fontWeight: 700 }}>
-              ⚠ {session.connectionError ?? 'Nepodarilo sa pripojiť do miestnosti.'}
+              ⚠ {translateErr(session.connectionError ?? t.lobby.connectError)}
             </p>
             <div className="btn-group" style={{ justifyContent: 'center' }}>
               <button type="button" className="btn btn-primary" onClick={() => void onLeaveRoom()}>
-                Skúsiť znova
+                {t.lobby.tryAgain}
               </button>
               <button
                 type="button"
@@ -336,7 +335,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                   onBackToMenu();
                 }}
               >
-                Hlavné menu
+                {t.lobby.mainMenu}
               </button>
             </div>
           </div>
@@ -347,36 +346,36 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
           <div className="lobby-room-body">
             {session.hostDisconnected && (
               <div className="lobby-alert-danger">
-                ⚠ Hostiteľ stratil pripojenie alebo opustil miestnosť.
+                {t.lobby.hostLost}
               </div>
             )}
 
             <div className="room-code-banner">
               <div>
-                <div className="room-code-caption">KÓD MIESTNOSTI</div>
+                <div className="room-code-caption">{t.lobby.roomCodeCaption}</div>
                 <div className="room-code-value">{lobby.roomCode}</div>
               </div>
               <div className="room-share-actions">
                 <button
                   type="button"
                   className="btn btn-secondary btn-sm"
-                  onClick={() => void copyText(lobby.roomCode, 'Kód miestnosti skopírovaný!')}
+                  onClick={() => void copyText(lobby.roomCode, t.lobby.codeCopied)}
                 >
-                  📋 Kopírovať kód
+                  {t.lobby.copyCode}
                 </button>
                 <button
                   type="button"
                   className="btn btn-primary btn-sm"
                   onClick={() => void handleShareLink()}
                 >
-                  🔗 Zdieľať link
+                  {t.lobby.shareLink}
                 </button>
               </div>
             </div>
             {copyFeedback && <div className="copy-feedback-pill">✓ {copyFeedback}</div>}
 
             <div className="setup-field" style={{ marginTop: 12 }}>
-              <span>Hráči v miestnosti ({totalSeats}/5 • min 3)</span>
+              <span>{t.lobby.playersInRoom(totalSeats)}</span>
               <div className="lobby-roster">
                 {lobby.players.map((p, idx) => {
                   const isMe = p.clientId === session.clientId;
@@ -384,12 +383,12 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                     <div key={p.clientId} className="lobby-player-row">
                       <div className="lobby-player-left">
                         <span className="anon-avatar" aria-hidden="true">?</span>
-                        <span className="lobby-player-name">Hráč {idx + 1}</span>
-                        {p.isHost && <span className="lobby-badge badge-host">HOST</span>}
-                        {isMe && <span className="lobby-badge badge-me">TY</span>}
+                        <span className="lobby-player-name">{t.common.playerNum(idx + 1)}</span>
+                        {p.isHost && <span className="lobby-badge badge-host">{t.common.host}</span>}
+                        {isMe && <span className="lobby-badge badge-me">{t.common.youCap}</span>}
                       </div>
                       <span className={`online-dot ${p.online ? 'dot-on' : 'dot-off'}`}>
-                        {p.online ? 'online' : 'offline'}
+                        {p.online ? t.common.online : t.common.offline}
                       </span>
                     </div>
                   );
@@ -399,21 +398,21 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                   <div key={`bot-${idx}`} className="lobby-player-row lobby-bot-row">
                     <div className="lobby-player-left">
                       <span className="anon-avatar" aria-hidden="true">🤖</span>
-                      <span className="lobby-player-name">AI Bot {idx + 1}</span>
-                      <span className="lobby-badge badge-bot">AI BOT</span>
+                      <span className="lobby-player-name">{t.common.aiBotNum(idx + 1)}</span>
+                      <span className="lobby-badge badge-bot">{t.common.aiBot}</span>
                     </div>
-                    <span className="muted">riadi Host</span>
+                    <span className="muted">{t.lobby.hostedByHost}</span>
                   </div>
                 ))}
               </div>
               <p className="muted setup-anon-note">
-                Roly a postavy sa pridelia náhodne až pri spustení hry.
+                {t.lobby.rolesAssignedNote}
               </p>
             </div>
 
             {isHost && (
               <div className="setup-field">
-                <span>Doplniť prázdne miesta AI botmi (voliteľné)</span>
+                <span>{t.lobby.fillWithBots}</span>
                 <div className="btn-group">
                   {[0, 1, 2, 3]
                     .filter((n) => n <= maxBots)
@@ -427,14 +426,14 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                           onSetBotCount(n);
                         }}
                       >
-                        {n === 0 ? 'Bez botov' : `+${n} AI`}
+                        {n === 0 ? t.lobby.noBots : t.lobby.addBots(n)}
                       </button>
                     ))}
                 </div>
               </div>
             )}
 
-            {startError && <div className="lobby-alert-danger">⚠ {startError}</div>}
+            {startError && <div className="lobby-alert-danger">⚠ {translateErr(startError)}</div>}
 
             {isHost ? (
               <button
@@ -446,16 +445,14 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                   sound.unlock();
                   sound.playLock();
                   const res = onStartGame();
-                  if (!res.ok) setStartError(res.reason ?? 'Nepodarilo sa spustiť hru.');
+                  if (!res.ok) setStartError(res.reason ?? t.lobby.startError);
                 }}
               >
-                {canStart
-                  ? `Spustiť hru (${totalSeats} hráči • Noc 1)`
-                  : `Čaká sa na hráčov (${totalSeats}/3 minimum)`}
+                {canStart ? t.lobby.startGame(totalSeats) : t.lobby.waitingPlayers(totalSeats)}
               </button>
             ) : (
               <div className="guest-waiting-box">
-                <span>⏳ Čakáš, kým Hostiteľ spustí hru...</span>
+                <span>{t.lobby.waitingHostStart}</span>
               </div>
             )}
           </div>

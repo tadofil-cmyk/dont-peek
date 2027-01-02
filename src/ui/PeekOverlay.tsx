@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { sound } from '../audio/sound';
 import type { RoundPlayerSummary, RoundResult } from '../engine/types';
 import type { PublicPlayerView } from '../engine/view';
+import { useLanguage } from '../i18n';
 import { ASSETS, EmptyStreetArt, MonsterArt, PortraitIcon } from './art';
 
 interface PeekOverlayProps {
@@ -31,6 +32,7 @@ export const PeekOverlay: React.FC<PeekOverlayProps> = ({
   continueDisabled = false,
   secondaryAction,
 }) => {
+  const { t, formatRole } = useLanguage();
   const [stage, setStage] = useState<PeekStage>('waiting');
   const timersRef = useRef<number[]>([]);
 
@@ -79,6 +81,11 @@ export const PeekOverlay: React.FC<PeekOverlayProps> = ({
     timersRef.current.push(tFlash, tSummary);
   }, [stage, result.window, clearTimers, jumpToSummary]);
 
+  const getPlayerLabel = (id: number) => {
+    const p = players[id];
+    return p ? formatRole(p.portrait) : t.common.playerFallback;
+  };
+
   const victimIds = useMemo(
     () =>
       result.victims.length > 0
@@ -88,12 +95,12 @@ export const PeekOverlay: React.FC<PeekOverlayProps> = ({
           : [],
     [result.victims, result.victim],
   );
-  const victimNames = victimIds.map((id) => players[id]?.name ?? 'Hráč');
-  const primaryVictimName = victimNames[0] ?? 'Hráč';
+  const victimNames = victimIds.map(getPlayerLabel);
+  const primaryVictimName = victimNames[0] ?? t.common.playerFallback;
   const isTie = result.kind === 'peek' && victimIds.length > 1;
-  const kickerName = result.kicker !== null ? players[result.kicker]?.name ?? 'Hráč' : null;
-  const barricadedNames = result.barricaded.map((id) => players[id]?.name).filter(Boolean);
-  const eliminatedNames = result.eliminated.map((id) => players[id]?.name).filter(Boolean);
+  const kickerName = result.kicker !== null ? getPlayerLabel(result.kicker) : null;
+  const barricadedNames = result.barricaded.map(getPlayerLabel).filter(Boolean);
+  const eliminatedNames = result.eliminated.map(getPlayerLabel).filter(Boolean);
 
   const sortedSummaries = useMemo<RoundPlayerSummary[]>(() => {
     const list =
@@ -126,19 +133,17 @@ export const PeekOverlay: React.FC<PeekOverlayProps> = ({
 
   const headlineText =
     result.kind === 'kick'
-      ? `${kickerName} vykopol ${primaryVictimName} von!`
+      ? t.peek.headlineKick(kickerName ?? t.common.playerFallback, primaryVictimName)
       : isTie
-        ? `Remíza (${result.triggeringScore} b.)! ${victimNames.join(', ')} idú k oknu...`
-        : `${primaryVictimName} má najmenej bodov${
-            result.triggeringScore !== null ? ` (${result.triggeringScore} b.)` : ''
-          } a ide k oknu...`;
+        ? t.peek.headlineTie(result.triggeringScore, victimNames.join(', '))
+        : t.peek.headlineSingle(primaryVictimName, result.triggeringScore);
 
   const nightTag =
     result.kind === 'kick'
-      ? `VYKOPNUTIE • NOC ${result.round}`
-      : `KONIEC NOCI ${result.round}`;
+      ? t.peek.kickTag(result.round)
+      : t.peek.nightEndTag(result.round);
 
-  const penaltyBadge = isMonster ? `−${result.sanityLoss} Sanity` : `−${result.sanityLoss} Sanity`;
+  const penaltyBadge = t.peek.penaltySanity(result.sanityLoss);
 
   if (stage !== 'summary') {
     const blindRaised = stage === 'raising' || stage === 'revealFlash';
@@ -158,9 +163,7 @@ export const PeekOverlay: React.FC<PeekOverlayProps> = ({
           role={canInteract ? 'button' : undefined}
           tabIndex={canInteract ? 0 : -1}
           aria-label={
-            stage === 'revealFlash'
-              ? 'Pokračovať na súhrn noci'
-              : 'Klikni na roletu a odhrň ju'
+            stage === 'revealFlash' ? t.peek.ariaSummary : t.peek.ariaReveal
           }
           className={`peek-fs-stage ${canInteract ? 'peek-fs-interactive' : ''}`}
           onClick={canInteract ? handleRevealTrigger : undefined}
@@ -175,7 +178,7 @@ export const PeekOverlay: React.FC<PeekOverlayProps> = ({
           {/* Full-bleed revealed window card behind the blind */}
           <div className={`peek-fs-art ${isMonster ? 'peek-monster' : 'peek-empty'}`}>
             {isMonster ? (
-              <MonsterArt className="peek-svg" />
+              <MonsterArt className="peek-svg" alt={t.game.monsterAlt} />
             ) : (
               <EmptyStreetArt className="peek-svg" />
             )}
@@ -187,7 +190,7 @@ export const PeekOverlay: React.FC<PeekOverlayProps> = ({
             <h2>{headlineText}</h2>
             {barricadedNames.length > 0 && (
               <span className="peek-shield-pill">
-                🛡 Barikáda ochránila: <strong>{barricadedNames.join(', ')}</strong>
+                🛡 {t.peek.barricadeSaved(barricadedNames.join(', '))}
               </span>
             )}
           </div>
@@ -196,23 +199,23 @@ export const PeekOverlay: React.FC<PeekOverlayProps> = ({
           {showFlashShout && (
             <div className={`peek-fs-shout ${isMonster ? 'shout-danger' : 'shout-safe'}`}>
               <div className="peek-fs-shout-title">
-                {isMonster ? 'PRÍŠERA!' : 'PRÁZDNA ULICA'}
+                {isMonster ? t.peek.monsterTitle : t.peek.emptyTitle}
               </div>
               <div className="peek-fs-shout-sub">{penaltyBadge}</div>
-              <span className="peek-fs-skip-hint">Klikni pre súhrn</span>
+              <span className="peek-fs-skip-hint">{t.peek.clickForSummary}</span>
             </div>
           )}
 
           {/* Full-screen roller blind curtain */}
           <div className={`peek-fs-curtain ${blindRaised ? 'peek-fs-curtain-up' : ''}`}>
-            <img src={ASSETS.window} alt="Zatiahnutá roleta na okne" className="peek-fs-blind-img" />
+            <img src={ASSETS.window} alt={t.peek.blindAlt} className="peek-fs-blind-img" />
             <div className="rain-layer" />
             <div className="blind-bottom-bar peek-fs-bottom-bar" />
             {stage === 'waiting' && (
               <div className="blind-cord-wrap cord-ready peek-fs-cord-wrap">
                 <div className="blind-cord-line peek-fs-cord-line" />
                 <div className="blind-cord-ring peek-fs-cord-ring" />
-                <span className="blind-pull-hint peek-fs-pull-hint">Odhrnúť roletu</span>
+                <span className="blind-pull-hint peek-fs-pull-hint">{t.peek.pullBlind}</span>
               </div>
             )}
           </div>
@@ -228,7 +231,7 @@ export const PeekOverlay: React.FC<PeekOverlayProps> = ({
                   handleRevealTrigger();
                 }}
               >
-                Odhrnúť roletu
+                {t.peek.pullBlind}
               </button>
             </div>
           )}
@@ -242,12 +245,12 @@ export const PeekOverlay: React.FC<PeekOverlayProps> = ({
       className={`peek-overlay peek-overlay-summary ${isMonster ? 'peek-summary-monster' : 'peek-summary-empty'}`}
       role="dialog"
       aria-modal="true"
-      aria-label={`Súhrn Noci ${result.round}`}
+      aria-label={t.peek.summaryTitle(result.round)}
     >
       {/* Dimmed full-bleed atmospheric backdrop */}
       <div className="peek-fs-backdrop" aria-hidden="true">
         {isMonster ? (
-          <MonsterArt className="peek-svg" />
+          <MonsterArt className="peek-svg" alt={t.game.monsterAlt} />
         ) : (
           <EmptyStreetArt className="peek-svg" />
         )}
@@ -258,16 +261,16 @@ export const PeekOverlay: React.FC<PeekOverlayProps> = ({
         {/* Left column: Hero revealed window card */}
         <div className={`peek-reveal-card ${isMonster ? 'reveal-card-monster' : 'reveal-card-empty'}`}>
           <div className="peek-reveal-card-top">
-            <span className="peek-card-pill">KARTA OKNA • NOC {result.round}</span>
+            <span className="peek-card-pill">{t.peek.windowCardTag(result.round)}</span>
           </div>
           {isMonster ? (
-            <MonsterArt className="peek-reveal-card-art" />
+            <MonsterArt className="peek-reveal-card-art" alt={t.game.monsterAlt} />
           ) : (
             <EmptyStreetArt className="peek-reveal-card-art" />
           )}
           <div className="peek-reveal-card-bottom">
             <div className={`peek-reveal-card-badge ${isMonster ? 'shout-danger' : 'shout-safe'}`}>
-              {isMonster ? 'PRÍŠERA!' : 'PRÁZDNA ULICA'}
+              {isMonster ? t.peek.monsterTitle : t.peek.emptyTitle}
             </div>
             <span className="peek-card-penalty">{penaltyBadge}</span>
           </div>
@@ -283,19 +286,22 @@ export const PeekOverlay: React.FC<PeekOverlayProps> = ({
           <div className="peek-status-pills">
             {victimNames.length > 0 && (
               <span className="peek-pill peek-pill-target">
-                {result.kind === 'kick' ? 'Vykopnutý:' : isTie ? 'Remíza pri okne:' : 'Pri okne:'}{' '}
+                {result.kind === 'kick'
+                  ? t.peek.kickedLabel
+                  : isTie
+                    ? t.peek.tieAtWindowLabel
+                    : t.peek.atWindowLabel}{' '}
                 <strong>{victimNames.join(', ')}</strong>
               </span>
             )}
             {barricadedNames.length > 0 && (
               <span className="peek-pill peek-pill-safe">
-                🛡 Barikáda ochránila: <strong>{barricadedNames.join(', ')}</strong>
+                🛡 {t.peek.barricadeSaved(barricadedNames.join(', '))}
               </span>
             )}
             {flashlightPlayers.length > 0 && (
               <span className="peek-pill peek-pill-safe">
-                🔦 Baterka ochránila:{' '}
-                <strong>{flashlightPlayers.map((p) => p.name).join(', ')}</strong>
+                🔦 {t.peek.flashlightSaved(flashlightPlayers.map((p) => getPlayerLabel(p.playerId)).join(', '))}
               </span>
             )}
           </div>
@@ -304,68 +310,54 @@ export const PeekOverlay: React.FC<PeekOverlayProps> = ({
             {isTie ? (
               isMonster ? (
                 <p className="txt-danger">
-                  <strong>Remíza na najnižšom skóre ({result.triggeringScore} b.)!</strong>{' '}
-                  <strong>{victimNames.join(', ')}</strong> uvideli PRÍŠERU — každý stratil plných{' '}
-                  <strong>−{result.sanityLoss} Sanity</strong>!
+                  {t.peek.outcomeTieMonster(result.triggeringScore, victimNames.join(', '), result.sanityLoss)}
                 </p>
               ) : damagedPlayers.length > 0 && flashlightPlayers.length > 0 ? (
                 <p>
-                  <strong>Remíza ({result.triggeringScore} b.):</strong>{' '}
-                  <strong className="txt-danger">
-                    {damagedPlayers.map((p) => p.name).join(', ')}
-                  </strong>{' '}
-                  stratili <strong className="txt-danger">−{result.sanityLoss} Sanity</strong>;{' '}
-                  <strong className="txt-safe">
-                    {flashlightPlayers.map((p) => p.name).join(', ')}
-                  </strong>{' '}
-                  zachránila <strong>Baterka (0)</strong>.
+                  {t.peek.outcomeTieMixed(
+                    result.triggeringScore,
+                    damagedPlayers.map((p) => getPlayerLabel(p.playerId)).join(', '),
+                    result.sanityLoss,
+                    flashlightPlayers.map((p) => getPlayerLabel(p.playerId)).join(', '),
+                  )}
                 </p>
               ) : damagedPlayers.length > 0 ? (
                 <p>
-                  <strong>Remíza ({result.triggeringScore} b.):</strong> Tma a dážď nahlodali nervy.{' '}
-                  <strong className="txt-danger">
-                    {damagedPlayers.map((p) => p.name).join(', ')}
-                  </strong>{' '}
-                  — každý stratil <strong className="txt-danger">−{result.sanityLoss} Sanity</strong>.
+                  {t.peek.outcomeTieEmpty(
+                    result.triggeringScore,
+                    damagedPlayers.map((p) => getPlayerLabel(p.playerId)).join(', '),
+                    result.sanityLoss,
+                  )}
                 </p>
               ) : (
-                <p className="txt-safe">
-                  <strong>Remíza ({result.triggeringScore} b.):</strong> Všetkých zachránila{' '}
-                  <strong>Baterka</strong> – <strong>0 straty Sanity!</strong>
-                </p>
+                <p className="txt-safe">{t.peek.outcomeTieAllSaved(result.triggeringScore)}</p>
               )
             ) : isMonster ? (
               <p className="txt-danger">
-                <strong>{primaryVictimName}</strong> stratil{' '}
-                <strong>−{result.sanityLoss} Sanity</strong>!
+                {t.peek.outcomeSingleMonster(primaryVictimName, result.sanityLoss)}
               </p>
             ) : result.flashlightUsed ? (
-              <p className="txt-safe">
-                <strong>{primaryVictimName}</strong> zasvietil <strong>Baterkou</strong> do prázdnej
-                tmy – <strong>0 straty Sanity!</strong>
-              </p>
+              <p className="txt-safe">{t.peek.outcomeSingleSaved(primaryVictimName)}</p>
             ) : (
-              <p>
-                Tma a dážď nahlodali nervy. <strong>{primaryVictimName}</strong> stratil{' '}
-                <strong>−{result.sanityLoss} Sanity</strong>.
-              </p>
+              <p>{t.peek.outcomeSingleEmpty(primaryVictimName, result.sanityLoss)}</p>
             )}
           </div>
 
-          <div className="peek-scoreboard" aria-label="Súhrn bodov a poškodenia kola">
+          <div className="peek-scoreboard" aria-label={t.peek.summaryTitle(result.round)}>
             <div className="peek-scoreboard-title">
-              SÚHRN NOCI {result.round} – BODY A POŠKODENIE
+              {t.peek.summaryTitle(result.round)}
             </div>
             <div className="peek-score-head">
-              <span>Hráč</span>
-              <span className="col-num">Body</span>
-              <span className="col-dmg">Poškodenie</span>
-              <span className="col-san">Sanity</span>
+              <span>{t.peek.colPlayer}</span>
+              <span className="col-num">{t.peek.colPoints}</span>
+              <span className="col-dmg">{t.peek.colDamage}</span>
+              <span className="col-san">{t.peek.colSanity}</span>
             </div>
             <div className="peek-score-rows">
               {sortedSummaries.map((entry) => {
                 const player = players[entry.playerId];
                 const isMe = entry.playerId === viewerId;
+                const displayName = getPlayerLabel(entry.playerId);
                 const rowClass = !entry.wasAlive
                   ? 'score-row-dead'
                   : entry.damage > 0
@@ -385,42 +377,46 @@ export const PeekOverlay: React.FC<PeekOverlayProps> = ({
                         />
                       )}
                       <span className="score-player-name">
-                        {entry.name}
-                        {isMe ? ' (ty)' : ''}
+                        {displayName}
+                        {isMe ? ` (${t.common.you})` : ''}
                       </span>
                       {entry.isVictim && isTie && (
-                        <span className="score-tag score-tag-tie">REMÍZA</span>
+                        <span className="score-tag score-tag-tie">{t.peek.tagTie}</span>
                       )}
                       {entry.isVictim && !isTie && (
                         <span className="score-tag score-tag-victim">
-                          {result.kind === 'kick' ? 'VYKOPNUTÝ' : 'OKNO'}
+                          {result.kind === 'kick' ? t.peek.tagKicked : t.peek.tagWindow}
                         </span>
                       )}
                       {entry.barricaded && (
-                        <span className="score-tag score-tag-safe">BARIKÁDA</span>
+                        <span className="score-tag score-tag-safe">{t.peek.tagBarricade}</span>
                       )}
                       {entry.flashlightUsed && (
-                        <span className="score-tag score-tag-safe">BATERKA</span>
+                        <span className="score-tag score-tag-safe">{t.peek.tagFlashlight}</span>
                       )}
                     </div>
 
                     <div className="col-num score-pts">
-                      {entry.wasAlive ? <strong>{entry.score} b.</strong> : <span className="muted">—</span>}
+                      {entry.wasAlive ? (
+                        <strong>{entry.score} {t.common.pointsShort}</strong>
+                      ) : (
+                        <span className="muted">—</span>
+                      )}
                     </div>
 
                     <div className="col-dmg">
                       {!entry.wasAlive ? (
-                        <span className="muted">Vyradený skôr</span>
+                        <span className="muted">{t.peek.eliminatedEarlier}</span>
                       ) : entry.damage > 0 ? (
                         <span className="txt-danger score-dmg-val">
-                          −{entry.damage} Sanity{entry.eliminated ? ' ☠' : ''}
+                          {t.peek.dmgValue(entry.damage)}{entry.eliminated ? ' ☠' : ''}
                         </span>
                       ) : entry.flashlightUsed ? (
-                        <span className="txt-safe">0 (Baterka)</span>
+                        <span className="txt-safe">{t.peek.dmgFlashlight}</span>
                       ) : entry.barricaded ? (
-                        <span className="txt-safe">0 (Barikáda)</span>
+                        <span className="txt-safe">{t.peek.dmgBarricade}</span>
                       ) : (
-                        <span className="muted">Bez straty</span>
+                        <span className="muted">{t.peek.dmgNone}</span>
                       )}
                     </div>
 
@@ -448,15 +444,14 @@ export const PeekOverlay: React.FC<PeekOverlayProps> = ({
 
           {eliminatedNames.length > 0 && (
             <div className="peek-elim-banner">
-              ☠ {eliminatedNames.join(', ')}{' '}
               {eliminatedNames.length === 1
-                ? 'prišiel o rozum a definitívne vypadáva!'
-                : 'prišli o rozum a definitívne vypadávajú!'}
+                ? t.peek.elimOne(eliminatedNames.join(', '))
+                : t.peek.elimMany(eliminatedNames.join(', '))}
             </div>
           )}
 
           <p className="peek-reset-note">
-            Vyložené karty a predmety zanikajú. Karty v ruke si prenášaš do ďalšej noci.
+            {t.peek.resetNote}
           </p>
 
           <div className="peek-action-bar btn-group">
@@ -470,7 +465,7 @@ export const PeekOverlay: React.FC<PeekOverlayProps> = ({
               }}
             >
               {continueLabel ??
-                (isGameOver ? 'Zobraziť víťaza' : `Pokračovať na Noc ${result.round + 1}`)}
+                (isGameOver ? t.peek.showWinner : t.peek.continueNight(result.round + 1))}
             </button>
             {secondaryAction && (
               <button

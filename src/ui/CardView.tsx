@@ -1,6 +1,7 @@
 import React from 'react';
-import { cardPoints, COLOR_NAME, isNumber, SPECIAL_DESC, SPECIAL_NAME } from '../engine/cards';
+import { cardPoints, isNumber } from '../engine/cards';
 import type { Card } from '../engine/types';
+import { useLanguage } from '../i18n';
 import { COLOR_PALETTE, SpecialIcon, SuitIcon } from './art';
 
 interface CardViewProps {
@@ -26,8 +27,11 @@ export const CardView: React.FC<CardViewProps> = ({
   onClick,
   onPointerDown,
 }) => {
+  const { t } = useLanguage();
+
   if (isNumber(card)) {
     const pal = COLOR_PALETTE[card.color];
+    const colorName = t.colors[card.color];
     return (
       <button
         type="button"
@@ -47,7 +51,7 @@ export const CardView: React.FC<CardViewProps> = ({
         disabled={disabled}
         onClick={onClick}
         onPointerDown={disabled ? undefined : onPointerDown}
-        title={`${COLOR_NAME[card.color]} ${card.value} (${card.value} b.)`}
+        title={`${colorName} ${card.value} (${card.value} ${t.common.pointsShort})`}
       >
         <div className="card-corner card-corner-tl">
           <span>{card.value}</span>
@@ -58,7 +62,7 @@ export const CardView: React.FC<CardViewProps> = ({
           {!compact && <span className="card-big-val">{card.value}</span>}
         </div>
         {!compact && (
-          <div className="card-footer-label">{COLOR_NAME[card.color]}</div>
+          <div className="card-footer-label">{colorName}</div>
         )}
         {badge && <span className="card-badge">{badge}</span>}
       </button>
@@ -66,6 +70,7 @@ export const CardView: React.FC<CardViewProps> = ({
   }
 
   const pts = cardPoints(card);
+  const spec = t.specials[card.kind];
   return (
     <button
       type="button"
@@ -77,7 +82,7 @@ export const CardView: React.FC<CardViewProps> = ({
       disabled={disabled}
       onClick={onClick}
       onPointerDown={disabled ? undefined : onPointerDown}
-      title={`${SPECIAL_NAME[card.kind]} (${pts} b.) – ${SPECIAL_DESC[card.kind]}`}
+      title={`${spec.name} (${pts} ${t.common.pointsShort}) – ${spec.desc}`}
     >
       <div className="card-corner card-corner-tl card-corner-special">
         <span>{pts}</span>
@@ -85,7 +90,7 @@ export const CardView: React.FC<CardViewProps> = ({
       <div className="card-center">
         <SpecialIcon kind={card.kind} size={compact ? 22 : 34} />
       </div>
-      <div className="card-footer-label">{SPECIAL_NAME[card.kind]}</div>
+      <div className="card-footer-label">{spec.name}</div>
       {badge && <span className="card-badge">{badge}</span>}
     </button>
   );

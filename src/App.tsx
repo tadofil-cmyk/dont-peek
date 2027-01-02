@@ -4,6 +4,7 @@ import { APP_VERSION } from './engine/config';
 import { createGame } from './engine/engine';
 import { randomSeed } from './engine/rng';
 import type { GameState } from './engine/types';
+import { useLanguage } from './i18n';
 import { clearRoomCodeFromUrl, readRoomCodeFromUrl } from './multiplayer/roomCode';
 import { useMultiplayerRoom } from './multiplayer/useMultiplayerRoom';
 import { GameScreen } from './ui/GameScreen';
@@ -29,6 +30,7 @@ export const App: React.FC = () => {
   const [showSettings, setShowSettings] = useState(false);
   const [rotateHintDismissed, setRotateHintDismissed] = useState(false);
   const fullscreen = useFullscreen();
+  const { t } = useLanguage();
 
   // Lokálny Singleplayer (proti AI)
   const [lastSetupCount, setLastSetupCount] = useState<number>(4);
@@ -234,12 +236,12 @@ export const App: React.FC = () => {
             📱↻
           </span>
           <span className="rotate-hint-text">
-            Otoč mobil na šírku pre najlepší zážitok
+            {t.common.rotateHint}
           </span>
           <button
             type="button"
             className="rotate-hint-close"
-            aria-label="Zavrieť upozornenie"
+            aria-label={t.common.rotateClose}
             onClick={() => setRotateHintDismissed(true)}
           >
             ✕
@@ -247,7 +249,7 @@ export const App: React.FC = () => {
         </div>
       )}
 
-      <div className="app-version-badge" aria-label="App version">
+      <div className="app-version-badge" aria-label={t.common.appVersionLabel}>
         v{APP_VERSION}
       </div>
     </div>
